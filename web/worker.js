@@ -41,7 +41,7 @@ async function route(request, env) {
         headers: { "Content-Type": "application/xml; charset=utf-8" },
       });
     case "/version.json":
-      return Response.json({ version: "v2027.01.2", app: "browserleash" });
+      return Response.json({ version: "v2027.01.3", app: "browserleash" });
     default:
       return env.ASSETS.fetch(request);
   }

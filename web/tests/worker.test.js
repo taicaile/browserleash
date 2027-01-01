@@ -85,7 +85,7 @@ test("production domain, binding and indexing metadata in the build", () => {
       assert.ok(head.includes(meta), path);
       assert.ok(head.includes(`<link rel="canonical" href="${homepage}">`), path);
       assert.ok(head.includes(`<meta property="og:url" content="${homepage}">`), path);
-      assert.ok(source.includes("Website v2027.01.2"), path);
+      assert.ok(source.includes("Website v2027.01.3"), path);
       assert.equal(head.match(/name="robots"/g)?.length, 1);
     }
   }
@@ -131,7 +131,7 @@ test("workerd protects GET and HEAD on every asset, dynamic route, redirect and 
 </urlset>`,
         );
       } else if (path === "/version.json") {
-        assert.deepEqual(JSON.parse(body), { version: "v2027.01.2", app: "browserleash" });
+        assert.deepEqual(JSON.parse(body), { version: "v2027.01.3", app: "browserleash" });
       } else if (type?.startsWith("text/html")) assert.ok(body.includes(meta), path);
     }
   }
