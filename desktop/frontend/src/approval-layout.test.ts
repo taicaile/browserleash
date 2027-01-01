@@ -833,6 +833,17 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
             const toolsCardRect = document.getElementById('tools-card').getBoundingClientRect();
             return {
               theme: document.documentElement.dataset.theme,
+              viewportWidth: window.innerWidth,
+              documentWidth: document.documentElement.scrollWidth,
+              rootWidth: document.documentElement.getBoundingClientRect().width,
+              bodyWidth: document.body.getBoundingClientRect().width,
+              shellWidth: document.getElementById('app').getBoundingClientRect().width,
+              cardWidth: toolsCardRect.width,
+              pixelRatio: window.devicePixelRatio,
+              font: getComputedStyle(document.body).fontFamily,
+              outside: Array.from(document.querySelectorAll('body *')).filter(el =>
+                el.getBoundingClientRect().right > window.innerWidth
+              ).map(el => [el.id || el.className || el.tagName, el.getBoundingClientRect().right]).slice(0, 10),
               rowCount: rows.length,
               viewportBottom: window.innerHeight,
               scrollRectBottom: scrollRect.bottom,
@@ -845,6 +856,7 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
           })()`,
         });
 
+        console.info('Guard geometry', JSON.stringify(threeToolEval.result.value));
         expect(threeToolEval.result.value.theme).toBe('light');
         expect(threeToolEval.result.value.rowCount).toBe(3);
         expect(threeToolEval.result.value.horizontalOverflow).toBe(false);
