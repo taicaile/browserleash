@@ -11,11 +11,19 @@ const release = `${repository}/releases/tag/v0.1.3`;
 const download = `${repository}/releases/download/v0.1.3/BrowserLeash-0.1.3-arm64.dmg`;
 const template = "add-ai-tool.yml";
 const browser = await chromium.launch();
-const mf = runtime();
+const mf = process.argv.includes("--live") ? null : runtime();
 
 /** @param {import('playwright').Page} page @param {string} label @param {string} expected */
 async function copy(page, label, expected) {
-  const button = page.getByRole("button", { name: label });
+  const button = page.getByRole("button", { name: label, exact: true });
+  assert.equal(await button.locator("code").textContent(), expected);
+  assert.ok(
+    await button.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && element.scrollWidth <= element.clientWidth;
+    }),
+    `${label} exceeds the available width`,
+  );
   await button.click();
   await button.getByText("Copied", { exact: true }).waitFor({ timeout: 3000 });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
@@ -155,7 +163,8 @@ async function run(width, height) {
       }).observe(document.body);
     });
   });
-  await page.goto((await mf.ready).href);
+  const response = await page.goto(mf ? (await mf.ready).href : homepage);
+  assert.equal(response?.status(), 200);
   await page.evaluate(() => document.fonts.ready);
   await verifyIndexing(page);
   await verifyLinks(page);
@@ -163,6 +172,14 @@ async function run(width, height) {
     await page.locator("h1").textContent(),
     "Keep AI agents inside your own browser, safely leashed.",
   );
+  const hero = page.locator(".hero .copy");
+  assert.equal(await hero.getAttribute("aria-label"), "Copy Homebrew CLI install command");
+  assert.ok(await hero.evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight));
+  assert.doesNotMatch(await page.locator(".hero").innerText(), /go install|repository root/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  const setup = page.locator("#setup");
+  assert.match(await setup.innerText(), /Go 1\.26 or later/);
+  assert.match(await setup.innerText(), /go build -o browserleash \.\/cmd\/browserleash/);
   await page.screenshot({ path: `${output}/${device}-hero.png` });
   const clip = await page.evaluate(() => {
     const y = document.querySelector("#how")?.getBoundingClientRect().top ?? 0;
@@ -173,7 +190,7 @@ async function run(width, height) {
     fullPage: true,
     clip,
   });
-  await copy(page, "Copy CLI install command", "go install ./cmd/browserleash");
+  await copy(page, "Copy Homebrew CLI install command", "brew install taicaile/tap/browserleash");
   for (const [name, result] of [
     ["Ask first", "Ask you"],
     ["Read only", "Blocked"],
@@ -185,6 +202,16 @@ async function run(width, height) {
       result,
     );
   }
+  await copy(
+    page,
+    "Copy desktop app cask install command",
+    "brew install --cask taicaile/tap/browserleash",
+  );
+  await copy(
+    page,
+    "Copy CLI source install command",
+    "go install github.com/taicaile/browserleash/cmd/browserleash@latest",
+  );
   await copy(page, "Copy browser address", "chrome://inspect/#remote-debugging");
   await page.getByRole("tab", { name: "CLI", exact: true }).click();
   await copy(page, "Copy startup command", "browserleash up");
@@ -214,5 +241,5 @@ try {
   await run(390, 844);
 } finally {
   await browser.close();
-  await mf.dispose();
+  await mf?.dispose();
 }
