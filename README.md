@@ -8,19 +8,34 @@ You approve Chrome’s remote debugging prompt yourself. Out of the box, Browser
 
 ## Install
 
-**Mac with Apple silicon** · [Download the notarized v0.1.3 DMG](https://github.com/taicaile/browserleash/releases/download/v0.1.3/BrowserLeash-0.1.3-arm64.dmg) and [SHA256SUMS.txt](https://github.com/taicaile/browserleash/releases/download/v0.1.3/SHA256SUMS.txt). Run `shasum -a 256 -c SHA256SUMS.txt` in the download folder, open the disk image and drag BrowserLeash into Applications.
+### Homebrew
+
+Install the **CLI** on macOS or Linux (Arm64 or x86-64).
+
+```sh
+brew install taicaile/tap/browserleash
+browserleash version
+```
+
+For the **desktop app** on an Apple silicon Mac running macOS Monterey or later, install the cask.
+
+```sh
+brew install --cask taicaile/tap/browserleash
+```
+
+### Manual download
+
+Download the [notarized v0.1.3 DMG](https://github.com/taicaile/browserleash/releases/download/v0.1.3/BrowserLeash-0.1.3-arm64.dmg) and [SHA256SUMS.txt](https://github.com/taicaile/browserleash/releases/download/v0.1.3/SHA256SUMS.txt) into the same folder. To verify just the disk image, run this command there.
+
+```sh
+grep -F '  BrowserLeash-0.1.3-arm64.dmg' SHA256SUMS.txt | shasum -a 256 -c -
+```
+
+After the check prints `OK`, open the disk image and drag BrowserLeash into Applications.
 
 For this build, use [GitHub Releases](https://github.com/taicaile/browserleash/releases) to check for updates and [Issues](https://github.com/taicaile/browserleash/issues) for feedback. The signed app predates the public repository and its built-in links may be unavailable.
 
-**Homebrew** (once the tap has a stable release)
-
-```sh
-brew tap taicaile/tap
-brew install --cask browserleash   # macOS desktop app (BrowserLeash.app)
-brew install browserleash          # CLI for macOS or Linux
-```
-
-**Go CLI** (Go 1.26 or later)
+### Install the CLI from source (Go 1.26 or later)
 
 ```sh
 go install github.com/taicaile/browserleash/cmd/browserleash@latest

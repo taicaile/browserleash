@@ -163,16 +163,30 @@ if checksums_file:
             filename = os.path.basename(parts[-1].lstrip("*"))
             checksum_map[filename] = digest
 
+# The first public DMG supports Apple silicon only. Automated builds produce
+# universal images, including dry runs at the same version.
+arm_dmg = "BrowserLeash-#{version}-arm64.dmg"
+universal_dmg = "BrowserLeash-Desktop_#{version}_darwin_universal.dmg"
+arm_only = (
+    f"BrowserLeash-{version}-arm64.dmg" in checksum_map
+    if checksums_file else version == "0.1.3"
+)
+dmg_filename = arm_dmg if arm_only else universal_dmg
+
 expected_files = {
     "SHA256_DARWIN_ARM64": (sha_darwin_arm64, f"browserleash_{version}_darwin_arm64.tar.gz"),
     "SHA256_DARWIN_AMD64": (sha_darwin_amd64, f"browserleash_{version}_darwin_amd64.tar.gz"),
     "SHA256_LINUX_ARM64": (sha_linux_arm64, f"browserleash_{version}_linux_arm64.tar.gz"),
     "SHA256_LINUX_AMD64": (sha_linux_amd64, f"browserleash_{version}_linux_amd64.tar.gz"),
-    "SHA256_DARWIN_DMG": (sha_darwin_dmg, f"BrowserLeash-Desktop_{version}_darwin_universal.dmg"),
+    "SHA256_DARWIN_DMG": (sha_darwin_dmg, dmg_filename.replace("#{version}", version)),
 }
 
 sha_re = re.compile(r"^[0-9a-f]{64}$")
-replacements = {"VERSION": version}
+replacements = {
+    "VERSION": version,
+    "DMG_FILENAME": dmg_filename,
+    "DMG_ARCH": "  depends_on arch: :arm64\n" if arm_only else "",
+}
 for key, (explicit_val, asset_name) in expected_files.items():
     val = explicit_val.strip().lower() if explicit_val else checksum_map.get(asset_name, "")
     if not val:

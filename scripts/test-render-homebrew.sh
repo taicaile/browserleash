@@ -42,9 +42,10 @@ grep -Fq 'bin.install "browserleash"' "$FORMULA"
 grep -Fxq 'cask "browserleash" do' "$CASK"
 grep -Fq 'app "BrowserLeash.app"' "$CASK"
 grep -Fq '~/Library/Preferences/io.github.taicaile.browserleash.plist' "$CASK"
+grep -Fq 'homepage "https://browserleash.taicaile.com"' "$FORMULA"
+grep -Fq 'homepage "https://browserleash.taicaile.com/"' "$CASK"
 for manifest in "$FORMULA" "$CASK"; do
   grep -Fq 'desc "Permission Firewall for AI in Chrome"' "$manifest"
-  grep -Fq 'homepage "https://browserleash.taicaile.com"' "$manifest"
   grep -Fq 'https://github.com/taicaile/browserleash/releases/download/' "$manifest"
 done
 
@@ -55,7 +56,11 @@ if grep -E '\{\{[A-Z0-9_]+\}\}' "$FORMULA" "$CASK"; then
 fi
 
 # Verify expected version, SHA256 substitutions, and modern Homebrew Cask syntax
-grep -q 'version "0.2.0"' "$FORMULA"
+# Homebrew infers the CLI version from the archive URL.
+for platform in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+  grep -Fq "releases/download/v${VERSION}/browserleash_${VERSION}_${platform}.tar.gz" "$FORMULA"
+done
+grep -Fq 'shell_output("#{bin}/browserleash version")' "$FORMULA"
 grep -q "sha256 \"${SHA_DARWIN_ARM64}\"" "$FORMULA"
 grep -q "sha256 \"${SHA_DARWIN_AMD64}\"" "$FORMULA"
 grep -q "sha256 \"${SHA_LINUX_ARM64}\"" "$FORMULA"
@@ -70,10 +75,31 @@ if grep -q 'verified:' "$CASK"; then
   exit 1
 fi
 
+# The published Apple silicon image and the universal workflow output have
+# different filenames and hardware requirements.
+if grep -Fq 'depends_on arch:' "$CASK"; then
+  echo "error: unexpected architecture restriction on universal image" >&2
+  exit 1
+fi
+cat > "${TMP_DIR}/arm64.txt" <<EOF
+${SHA_DARWIN_ARM64}  browserleash_0.1.3_darwin_arm64.tar.gz
+${SHA_DARWIN_AMD64}  browserleash_0.1.3_darwin_amd64.tar.gz
+${SHA_LINUX_ARM64}  browserleash_0.1.3_linux_arm64.tar.gz
+${SHA_LINUX_AMD64}  browserleash_0.1.3_linux_amd64.tar.gz
+${SHA_DARWIN_DMG}  BrowserLeash-0.1.3-arm64.dmg
+EOF
+"${REPO_ROOT}/scripts/render-homebrew.sh" \
+  --version v0.1.3 --checksums "${TMP_DIR}/arm64.txt" --output-dir "${TMP_DIR}/arm64"
+ARM_CASK="${TMP_DIR}/arm64/Casks/browserleash.rb"
+grep -Fq 'BrowserLeash-#{version}-arm64.dmg' "$ARM_CASK"
+grep -Fq 'depends_on arch: :arm64' "$ARM_CASK"
+grep -Fq "sha256 \"${SHA_DARWIN_DMG}\"" "$ARM_CASK"
+
 # Verify Ruby syntax when ruby is available
 if command -v ruby >/dev/null 2>&1; then
   ruby -c "$FORMULA" >/dev/null
   ruby -c "$CASK" >/dev/null
+  ruby -c "$ARM_CASK" >/dev/null
 fi
 
 # Verify invalid SHA is rejected cleanly
@@ -113,7 +139,7 @@ done
   --sha256-linux-amd64 "${SHA_LINUX_AMD64}" \
   --sha256-darwin-dmg "${SHA_DARWIN_DMG}" \
   --output-dir "${TMP_DIR}/tap-rc" >/dev/null
-grep -q 'version "0.2.0-rc.1"' "${TMP_DIR}/tap-rc/Formula/browserleash.rb"
+grep -Fq 'releases/download/v0.2.0-rc.1/browserleash_0.2.0-rc.1_darwin_arm64.tar.gz' "${TMP_DIR}/tap-rc/Formula/browserleash.rb"
 grep -q 'version "0.2.0-rc.1"' "${TMP_DIR}/tap-rc/Casks/browserleash.rb"
 
 # Verify strict SemVer 2.0.0 release tag validation against an isolated fixture root
