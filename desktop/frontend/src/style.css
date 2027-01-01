@@ -171,8 +171,7 @@ body {
 
 /* When attached to an external CLI proxy, expand the right track to auto with an explicit gap so
    #cli-badge never overflows onto the centered segmented control or intercepts Rules clicks (440–560px). */
-.titlebar.has-cli-badge,
-.titlebar:has(#cli-badge:not([hidden])) {
+.titlebar.has-cli-badge {
   grid-template-columns: 72px minmax(0, 1fr) auto;
   column-gap: 6px;
 }
@@ -189,9 +188,7 @@ html[data-platform='linux'] .titlebar {
 }
 
 html[data-platform='windows'] .titlebar.has-cli-badge,
-html[data-platform='windows'] .titlebar:has(#cli-badge:not([hidden])),
-html[data-platform='linux'] .titlebar.has-cli-badge,
-html[data-platform='linux'] .titlebar:has(#cli-badge:not([hidden])) {
+html[data-platform='linux'] .titlebar.has-cli-badge {
   grid-template-columns: 0px minmax(0, 1fr) auto;
   column-gap: 8px;
 }
@@ -205,6 +202,12 @@ html[data-platform='linux'] .titlebar:has(#cli-badge:not([hidden])) {
   min-width: 0;
   --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
+}
+
+/* Keep the right track as wide as the traffic-light spacer even while the
+   External badge disappears and the auto track only contains the theme button. */
+html[data-platform='mac'] .titlebar-right {
+  min-width: 72px;
 }
 
 .titlebar-cli-badge {

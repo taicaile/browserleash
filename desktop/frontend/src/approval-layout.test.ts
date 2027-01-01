@@ -835,15 +835,7 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
               theme: document.documentElement.dataset.theme,
               viewportWidth: window.innerWidth,
               documentWidth: document.documentElement.scrollWidth,
-              rootWidth: document.documentElement.getBoundingClientRect().width,
-              bodyWidth: document.body.getBoundingClientRect().width,
-              shellWidth: document.getElementById('app').getBoundingClientRect().width,
-              cardWidth: toolsCardRect.width,
-              pixelRatio: window.devicePixelRatio,
-              font: getComputedStyle(document.body).fontFamily,
-              outside: Array.from(document.querySelectorAll('body *')).filter(el =>
-                el.getBoundingClientRect().right > window.innerWidth
-              ).map(el => [el.id || el.className || el.tagName, el.getBoundingClientRect().right]).slice(0, 10),
+              shellLeft: document.getElementById('app').getBoundingClientRect().left,
               rowCount: rows.length,
               viewportBottom: window.innerHeight,
               scrollRectBottom: scrollRect.bottom,
@@ -856,31 +848,10 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
           })()`,
         });
 
-        if (threeToolEval.result.value.horizontalOverflow) {
-          const details = await cdp.send('Runtime.evaluate', {
-            returnByValue: true,
-            expression: `(async () => {
-              const metrics = () => ['html','body','#app','.titlebar','.main-scroll','#panel-guard','#tools-card','.tool-row-wrap'].map(selector => {
-                const el = document.querySelector(selector);
-                const cs = getComputedStyle(el);
-                const {x,y,width,height} = el.getBoundingClientRect();
-                return [selector,x,y,width,height,cs.display,cs.margin,cs.padding,cs.fontSize,cs.lineHeight,cs.boxSizing,cs.overflow,cs.zoom];
-              });
-              const original = metrics();
-              const rules = Array.from(document.styleSheets).flatMap(sheet => Array.from(sheet.cssRules))
-                .filter(rule => rule.selectorText?.includes('body') || ['.main-scroll', '.app-shell'].includes(rule.selectorText))
-                .map(rule => rule.cssText);
-              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-              return { original, rules, nextFrame: metrics(), viewport: [innerWidth, innerHeight, visualViewport.width, visualViewport.height],
-                version: navigator.userAgent, mode: document.compatMode, state: document.readyState };
-            })()`,
-            awaitPromise: true,
-          });
-          console.error('Guard geometry', JSON.stringify(threeToolEval.result.value), JSON.stringify(details));
-        }
         expect(threeToolEval.result.value.theme).toBe('light');
         expect(threeToolEval.result.value.rowCount).toBe(3);
-        expect(threeToolEval.result.value.horizontalOverflow).toBe(false);
+        expect(threeToolEval.result.value.horizontalOverflow, JSON.stringify(threeToolEval.result.value)).toBe(false);
+        expect(threeToolEval.result.value.shellLeft).toBe(0);
         expect(threeToolEval.result.value.hasSimulateBtn).toBe(false);
         // ALL 3 detected tools AND the Expert disclosure summary fit strictly inside 596px with ZERO clipping!
         expect(Number(threeToolEval.result.value.thirdRowBottom)).toBeLessThanOrEqual(
