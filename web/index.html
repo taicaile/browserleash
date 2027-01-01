@@ -119,11 +119,12 @@
         </div>
         <div>
           <h3>Command line (CLI)</h3>
-          <p>Use Homebrew on macOS or Linux (arm64 or x86-64), or install the CLI from source with Go 1.26 or later.</p>
-          <button type="button" class="copy" aria-label="Copy CLI source install command"><code>go install github.com/taicaile/<wbr>browserleash/cmd/browserleash@latest</code><svg aria-hidden="true"><use href="#copy"/></svg><span role="status"></span></button>
+          <p>Install on macOS or Linux (arm64 or x86-64). Run <code>browserleash version</code> to check the installation.</p>
+          <button type="button" class="copy" aria-label="Copy CLI install command"><code>brew install taicaile/tap/browserleash</code><svg aria-hidden="true"><use href="#copy"/></svg><span role="status"></span></button>
         </div>
       </div>
-      <p class="note">To build the CLI from a local checkout, run <code>go build -o browserleash ./cmd/browserleash</code> from the repository root.</p>
+      <p class="note"><strong>Install from source</strong> (Go 1.26 or later) <code>go install github.com/taicaile/<wbr>browserleash/cmd/browserleash@latest</code><br>
+        <strong>Build from the repository root</strong> <code>go build -o browserleash ./cmd/browserleash</code></p>
       <div class="section-head">
         <h2>Connect in two steps</h2>
         <div role="tablist" aria-label="Setup instructions">
