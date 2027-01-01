@@ -231,6 +231,11 @@ h1 span,
   background: #f0f5ff;
   border-color: #aec6f5;
 }
+.actions :where(small) a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 small {
   display: block;
   font-size: 12px;
