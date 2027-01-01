@@ -856,7 +856,28 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
           })()`,
         });
 
-        console.info('Guard geometry', JSON.stringify(threeToolEval.result.value));
+        if (threeToolEval.result.value.horizontalOverflow) {
+          const details = await cdp.send('Runtime.evaluate', {
+            returnByValue: true,
+            expression: `(async () => {
+              const metrics = () => ['html','body','#app','.titlebar','.main-scroll','#panel-guard','#tools-card','.tool-row-wrap'].map(selector => {
+                const el = document.querySelector(selector);
+                const cs = getComputedStyle(el);
+                const {x,y,width,height} = el.getBoundingClientRect();
+                return [selector,x,y,width,height,cs.display,cs.margin,cs.padding,cs.fontSize,cs.lineHeight,cs.boxSizing,cs.overflow,cs.zoom];
+              });
+              const original = metrics();
+              const rules = Array.from(document.styleSheets).flatMap(sheet => Array.from(sheet.cssRules))
+                .filter(rule => rule.selectorText?.includes('body') || ['.main-scroll', '.app-shell'].includes(rule.selectorText))
+                .map(rule => rule.cssText);
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              return { original, rules, nextFrame: metrics(), viewport: [innerWidth, innerHeight, visualViewport.width, visualViewport.height],
+                version: navigator.userAgent, mode: document.compatMode, state: document.readyState };
+            })()`,
+            awaitPromise: true,
+          });
+          console.error('Guard geometry', JSON.stringify(threeToolEval.result.value), JSON.stringify(details));
+        }
         expect(threeToolEval.result.value.theme).toBe('light');
         expect(threeToolEval.result.value.rowCount).toBe(3);
         expect(threeToolEval.result.value.horizontalOverflow).toBe(false);
