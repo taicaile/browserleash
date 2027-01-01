@@ -820,6 +820,37 @@ func TestQuitOnlyPreferenceDoesNotCompleteBrokenLegacyMigration(t *testing.T) {
 	}
 }
 
+func TestNormalQuitRunsToolDiscoveryOnce(t *testing.T) {
+	lookups := 0
+	c := New(Options{
+		HomeDir: t.TempDir(), StateDir: t.TempDir(),
+		LookPathFn: func(string) (string, error) {
+			lookups++
+			return "", os.ErrNotExist
+		},
+	})
+	for _, tool := range []string{"cursor", "codex", "gemini"} {
+		if _, err := c.AutoConnectTool(tool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lookups = 0
+	before := c.GetToolStatuses()
+	perScan := lookups
+	if before.ManagedCount != 3 || perScan == 0 {
+		t.Fatalf("expected three managed tools and active discovery, got %d tools and %d lookups", before.ManagedCount, perScan)
+	}
+
+	lookups = 0
+	res := c.PrepareNormalQuit()
+	if len(res.Failed) != 0 || len(res.Restored) != 3 || res.Statuses.ManagedCount != 0 || len(res.Statuses.Tools) != len(before.Tools) {
+		t.Fatalf("expected a complete post-restore snapshot, got %+v", res)
+	}
+	if lookups != perScan {
+		t.Fatalf("normal quit performed %d executable lookups, want one scan (%d)", lookups, perScan)
+	}
+}
+
 func TestNormalQuitReadsLatestBehaviorUnderStateLock(t *testing.T) {
 	for _, behavior := range []string{QuitBehaviorKeepProtected, QuitBehaviorRestoreOnQuit} {
 		t.Run(behavior, func(t *testing.T) {

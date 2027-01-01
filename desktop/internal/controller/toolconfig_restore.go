@@ -892,12 +892,18 @@ func (c *Controller) disconnectToolUnlocked(tool string, managedOnly bool) (Disc
 		nil,
 		nil,
 	)
+	// Bulk restore discards individual snapshots and verifies the final state
+	// once. Avoid repeating host discovery for every tool under state.lock.
+	var statuses ToolStatusesSnapshot
+	if !managedOnly {
+		statuses = c.GetToolStatuses()
+	}
 	if err != nil {
 		return DisconnectToolResult{
 			Tool:       spec.tool,
 			Label:      spec.label,
 			ConfigPath: spec.displayPath,
-			Statuses:   c.GetToolStatuses(),
+			Statuses:   statuses,
 		}, err
 	}
 
@@ -908,7 +914,7 @@ func (c *Controller) disconnectToolUnlocked(tool string, managedOnly bool) (Disc
 			ConfigPath:          spec.displayPath,
 			AlreadyDisconnected: true,
 			Message:             fmt.Sprintf("%s is already disconnected.", spec.label),
-			Statuses:            c.GetToolStatuses(),
+			Statuses:            statuses,
 		}, nil
 	}
 
@@ -926,7 +932,7 @@ func (c *Controller) disconnectToolUnlocked(tool string, managedOnly bool) (Disc
 		RestoredPrevious: restoredPrevious,
 		RemovedEntry:     removedEntry,
 		Message:          msg,
-		Statuses:         c.GetToolStatuses(),
+		Statuses:         statuses,
 	}, nil
 }
 
