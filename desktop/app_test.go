@@ -1873,11 +1873,21 @@ X = "keep"
 	}
 }
 
+func quitTestOptions(t *testing.T) controller.Options {
+	t.Helper()
+	// Keep quit deadlines independent of the host's PATH and installed tools.
+	return controller.Options{
+		HomeDir: t.TempDir(), StateDir: t.TempDir(),
+		LookPathFn: func(string) (string, error) { return "", os.ErrNotExist },
+	}
+}
+
 func TestNormalQuitLifecycle(t *testing.T) {
 	for _, route := range []string{"native", "tray", "shutdown", "strict", "strict-explicit"} {
 		t.Run(route, func(t *testing.T) {
-			home := t.TempDir()
-			ctrl := controller.New(controller.Options{HomeDir: home, StateDir: t.TempDir()})
+			cfg := quitTestOptions(t)
+			home := cfg.HomeDir
+			ctrl := controller.New(cfg)
 			app := newAppWithDeps(ctrl, updater.NewChecker(), &fakeTrayManager{})
 			app.ctx = context.Background()
 			app.quitDelay = 0
@@ -1927,6 +1937,8 @@ func TestNormalQuitLifecycle(t *testing.T) {
 			}
 			switch route {
 			case "native":
+				// Drain an in-flight restore before TempDir cleanup even if the wait fails.
+				t.Cleanup(func() { opts.OnShutdown(app.ctx) })
 				if !opts.OnBeforeClose(app.ctx) {
 					t.Fatal("first native request must defer until restore")
 				}
@@ -1944,6 +1956,13 @@ func TestNormalQuitLifecycle(t *testing.T) {
 				case <-quit:
 				case <-time.After(3 * time.Second):
 					t.Fatal("quit stalled")
+				}
+				lock, err := server.TryAcquireStateLock(cfg.StateDir)
+				if err != nil {
+					t.Fatalf("state lock still held at quit: %v", err)
+				}
+				if err := lock.Release(); err != nil {
+					t.Fatal(err)
 				}
 				app.trayCallbacks().OnQuit()
 				if !opts.OnBeforeClose(app.ctx) || len(quit) > 0 {
@@ -2025,13 +2044,13 @@ func TestNormalQuitFailureRetryOrForce(t *testing.T) {
 }
 
 func TestNormalQuitConcurrentRequestsAndNoManagedTools(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(home, ".claude.json")
+	cfg := quitTestOptions(t)
+	path := filepath.Join(cfg.HomeDir, ".claude.json")
 	if err := os.WriteFile(path, []byte("{unfinished"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	tm := &fakeTrayManager{}
-	app := newAppWithDeps(controller.New(controller.Options{HomeDir: home, StateDir: t.TempDir()}), updater.NewChecker(), tm)
+	app := newAppWithDeps(controller.New(cfg), updater.NewChecker(), tm)
 	app.ctx = context.Background()
 	tm.Start(app.trayCallbacks())
 	done := make(chan struct{})
@@ -2061,13 +2080,8 @@ func TestNormalQuitConcurrentRequestsAndNoManagedTools(t *testing.T) {
 
 func newQuitTestApp(t *testing.T) (*App, string, <-chan struct{}) {
 	t.Helper()
-	home := t.TempDir()
-	// Keep native quit deadlines independent of the host's PATH and installed tools.
-	ctrl := controller.New(controller.Options{
-		HomeDir: home, StateDir: t.TempDir(),
-		LookPathFn: func(string) (string, error) { return "", os.ErrNotExist },
-	})
-	app := newAppWithDeps(ctrl, updater.NewChecker(), &fakeTrayManager{})
+	cfg := quitTestOptions(t)
+	app := newAppWithDeps(controller.New(cfg), updater.NewChecker(), &fakeTrayManager{})
 	app.ctx = context.Background()
 	app.domReadyFlag.Store(true)
 	app.attentionFn = func(context.Context) {}
@@ -2084,7 +2098,7 @@ func newQuitTestApp(t *testing.T) (*App, string, <-chan struct{}) {
 	if _, err := app.AutoConnectTool("codex"); err != nil {
 		t.Fatal(err)
 	}
-	return app, home, quit
+	return app, cfg.HomeDir, quit
 }
 
 func TestNativeQuitFailureDeadline(t *testing.T) {
