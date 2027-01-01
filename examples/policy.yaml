@@ -1,0 +1,29 @@
+# Example BrowserLeash policy configuration
+# Use with: browserleash up --policy ./examples/policy.yaml
+
+# Keep built-in sensitive domain protections enabled (default: true).
+# Covers password managers, webmail, banks, payment dashboards, cloud consoles, etc.
+use_default_deny_domains: true
+
+# Additional domains or host/path patterns to hide completely.
+deny_domains:
+  - "*.internal.example.com"
+  - "admin.example.org/*"
+
+# Explicitly allow specific domains (overrides deny_domains and defaults).
+allow_domains: []
+
+# Guard mode: "look_only" | "ask_risky" | "safe_assist"
+# (Can also be set with --mode; legacy readonly: true maps to look_only.)
+mode: safe_assist
+
+# Per-domain read-only mode: agents can inspect DOM, screenshots, logs, and
+# accessibility trees on these sites, but cannot click, type, run scripts,
+# read cookies, or navigate externally.
+readonly_domains:
+  - "production.example.com"
+  - "*.staging.example.com"
+
+# Block additional browser protocol methods globally (supports '*' wildcards).
+deny_methods:
+  - "Page.addScriptToEvaluateOnNewDocument"

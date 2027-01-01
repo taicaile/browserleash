@@ -1,0 +1,47 @@
+# Binaries & build artifacts
+/browserleash
+/cdpproxy
+/bin/
+/dist/
+dist/
+release-assets/
+SHA256SUMS.txt
+desktop/build/bin/
+desktop/frontend/node_modules/
+desktop/frontend/dist/
+desktop/frontend/wailsjs/
+desktop/frontend/package.json.md5
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.dmg
+*.pkg
+*.test
+*.out
+coverage.txt
+
+# Code signing & notarization material (never commit credentials or certs)
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.notary*
+
+# Runtime state & audit logs
+*.jsonl
+*.lock
+state.json
+.browserleash/
+.cdpproxy/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+.env
+.env.*

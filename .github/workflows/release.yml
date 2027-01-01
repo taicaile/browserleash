@@ -1,0 +1,646 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      # The initial Apple silicon build is already signed and notarized.
+      - '!v0.1.3'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and verify artifacts without publishing a GitHub Release or updating Homebrew'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Release Gate & Tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      commit: ${{ steps.meta.outputs.commit }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate strict SemVer 2.0.0 tag and root VERSION alignment
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="v${FILE_VERSION}"
+          fi
+
+          # Enforces strict SemVer 2.0.0 (rejecting leading zeros on numeric pre-release
+          # identifiers such as -rc.01 or -01) and tag-to-VERSION alignment.
+          RELEASE_VERSION="$(./scripts/sync-version.sh --validate-release-tag "$RELEASE_TAG")"
+
+          IS_PRERELEASE="false"
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          COMMIT="$(git rev-parse --short=12 HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+
+          echo "Release metadata: tag=${RELEASE_TAG} version=${RELEASE_VERSION} prerelease=${IS_PRERELEASE} commit=${COMMIT} build_date=${BUILD_DATE}"
+
+      - name: Verify single-source-of-truth VERSION sync
+        run: ./scripts/sync-version.sh --check
+
+      - name: Test Homebrew Formula & Cask template rendering
+        run: ./scripts/test-render-homebrew.sh
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/frontend/package-lock.json
+
+      - name: Vet and test Go core and CLI
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Install Linux GTK & WebKit2GTK 4.1 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Test and build desktop frontend
+        working-directory: desktop/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Vet and test desktop Go packages
+        working-directory: desktop
+        run: |
+          go vet -tags webkit2_41 ./...
+          go test -tags webkit2_41 -race -count=1 ./...
+
+  build-cli:
+    name: Build CLI Archives
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Cross-compile and package CLI archives
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+          RELEASE_BUILD_DATE: ${{ needs.gate.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/cli-assets"
+          mkdir -p "$OUT_DIR"
+
+          LDFLAGS="-s -w -X github.com/taicaile/browserleash/internal/version.Version=${RELEASE_VERSION} -X github.com/taicaile/browserleash/internal/version.Commit=${RELEASE_COMMIT} -X github.com/taicaile/browserleash/internal/version.BuildDate=${RELEASE_BUILD_DATE}"
+
+          TARGETS=(
+            "darwin/arm64"
+            "darwin/amd64"
+            "linux/amd64"
+            "linux/arm64"
+            "windows/amd64"
+          )
+
+          for target in "${TARGETS[@]}"; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            STAGE="${RUNNER_TEMP}/stage-${GOOS}-${GOARCH}"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+
+            BIN_NAME="browserleash"
+            if [[ "$GOOS" == "windows" ]]; then
+              BIN_NAME="browserleash.exe"
+            fi
+
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+              go build -trimpath -ldflags "$LDFLAGS" -o "${STAGE}/${BIN_NAME}" ./cmd/browserleash
+
+            cp LICENSE README.md "${STAGE}/"
+
+            if [[ "$GOOS" == "windows" ]]; then
+              ARCHIVE="${OUT_DIR}/browserleash_${RELEASE_VERSION}_${GOOS}_${GOARCH}.zip"
+              (cd "$STAGE" && zip -q -r "$ARCHIVE" "$BIN_NAME" LICENSE README.md)
+            else
+              ARCHIVE="${OUT_DIR}/browserleash_${RELEASE_VERSION}_${GOOS}_${GOARCH}.tar.gz"
+              tar -C "$STAGE" -czf "$ARCHIVE" "$BIN_NAME" LICENSE README.md
+            fi
+          done
+
+          ls -la "$OUT_DIR"
+
+      - name: Upload CLI release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-assets
+          path: ${{ runner.temp }}/cli-assets/*
+          if-no-files-found: error
+
+  build-desktop-macos:
+    name: Build Desktop (macOS Universal)
+    needs: gate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/frontend/package-lock.json
+
+      - name: Sync checkout manifests to effective release version
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RELEASE_VERSION" > VERSION
+          ./scripts/sync-version.sh
+          ./scripts/sync-version.sh --check
+          plutil -lint desktop/build/darwin/Info.plist
+
+      - name: Install Wails v2 CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build desktop frontend
+        working-directory: desktop/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build universal macOS app bundle
+        working-directory: desktop
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+          RELEASE_BUILD_DATE: ${{ needs.gate.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          LDFLAGS="-s -w -X github.com/taicaile/browserleash/internal/version.Version=${RELEASE_VERSION} -X github.com/taicaile/browserleash/internal/version.Commit=${RELEASE_COMMIT} -X github.com/taicaile/browserleash/internal/version.BuildDate=${RELEASE_BUILD_DATE}"
+          wails build -s -platform darwin/universal -ldflags "$LDFLAGS"
+
+          APP_PATH="build/bin/BrowserLeash.app"
+          # Preserve the checked-in 10-frame Apple HIG iconfile.icns (Wails regenerates only 5 @2x frames).
+          cp "build/darwin/iconfile.icns" "${APP_PATH}/Contents/Resources/iconfile.icns"
+
+          BASE_VERSION="${RELEASE_VERSION%%-*}"
+          test -x "${APP_PATH}/Contents/MacOS/BrowserLeash"
+          plutil -lint "${APP_PATH}/Contents/Info.plist"
+          test -s "${APP_PATH}/Contents/Resources/iconfile.icns"
+          ICON_CHECK_DIR="$(mktemp -d)"
+          iconutil -c iconset "${APP_PATH}/Contents/Resources/iconfile.icns" -o "${ICON_CHECK_DIR}/app.iconset"
+          for frame in icon_16x16.png icon_16x16@2x.png icon_32x32.png icon_32x32@2x.png icon_128x128.png icon_128x128@2x.png icon_256x256.png icon_256x256@2x.png icon_512x512.png icon_512x512@2x.png; do
+            test -s "${ICON_CHECK_DIR}/app.iconset/${frame}"
+          done
+          rm -rf "${ICON_CHECK_DIR}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_PATH}/Contents/Info.plist")" = "io.github.taicaile.browserleash"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_PATH}/Contents/Info.plist")" = "${BASE_VERSION}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${APP_PATH}/Contents/Info.plist")" = "${BASE_VERSION}"
+          lipo -info "${APP_PATH}/Contents/MacOS/BrowserLeash"
+
+      - name: Code sign, package DMG, and optionally notarize
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          APP_PATH="desktop/build/bin/BrowserLeash.app"
+          OUT_DIR="${RUNNER_TEMP}/desktop-macos-assets"
+          mkdir -p "$OUT_DIR"
+          DMG_PATH="${OUT_DIR}/BrowserLeash-Desktop_${RELEASE_VERSION}_darwin_universal.dmg"
+
+          HAS_CERT=0
+          [[ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ]] && HAS_CERT=$((HAS_CERT + 1))
+          [[ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ]] && HAS_CERT=$((HAS_CERT + 1))
+          [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] && HAS_CERT=$((HAS_CERT + 1))
+
+          HAS_NOTARY=0
+          [[ -n "${APPLE_NOTARY_APPLE_ID:-}" ]] && HAS_NOTARY=$((HAS_NOTARY + 1))
+          [[ -n "${APPLE_NOTARY_APP_PASSWORD:-}" ]] && HAS_NOTARY=$((HAS_NOTARY + 1))
+          [[ -n "${APPLE_NOTARY_TEAM_ID:-}" ]] && HAS_NOTARY=$((HAS_NOTARY + 1))
+
+          if [[ "$HAS_CERT" -gt 0 && "$HAS_CERT" -lt 3 ]]; then
+            echo "::error::Incomplete Apple Developer ID signing secrets; configure APPLE_CERTIFICATE_P12_BASE64, APPLE_CERTIFICATE_PASSWORD, and APPLE_SIGNING_IDENTITY together."
+            exit 1
+          fi
+          if [[ "$HAS_NOTARY" -gt 0 && "$HAS_NOTARY" -lt 3 ]]; then
+            echo "::error::Incomplete Apple notarization secrets; configure APPLE_NOTARY_APPLE_ID, APPLE_NOTARY_APP_PASSWORD, and APPLE_NOTARY_TEAM_ID together."
+            exit 1
+          fi
+          if [[ "$HAS_NOTARY" -eq 3 && "$HAS_CERT" -ne 3 ]]; then
+            echo "::error::Apple notarization secrets are configured without Developer ID signing secrets."
+            exit 1
+          fi
+
+          DEVELOPER_SIGNED=0
+          if [[ "$HAS_CERT" -eq 3 ]]; then
+            DEVELOPER_SIGNED=1
+            KEYCHAIN_PATH="${RUNNER_TEMP}/browserleash-signing.keychain-db"
+            CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+
+            printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -k "$KEYCHAIN_PATH" \
+              -P "$APPLE_CERTIFICATE_PASSWORD" \
+              -T /usr/bin/codesign \
+              -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+            codesign --force --deep --options runtime --timestamp \
+              --keychain "$KEYCHAIN_PATH" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "$APP_PATH"
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          else
+            echo "::notice::Apple Developer ID secrets not configured; falling back to ad-hoc signing."
+            codesign --force --deep --sign - "$APP_PATH"
+            codesign --verify --deep --strict "$APP_PATH"
+          fi
+
+          DMG_STAGE="${RUNNER_TEMP}/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R "$APP_PATH" "${DMG_STAGE}/BrowserLeash.app"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+
+          hdiutil create \
+            -volname "BrowserLeash ${RELEASE_VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH"
+
+          if [[ "$DEVELOPER_SIGNED" -eq 1 ]]; then
+            codesign --force --timestamp \
+              --keychain "${RUNNER_TEMP}/browserleash-signing.keychain-db" \
+              --sign "$APPLE_SIGNING_IDENTITY" \
+              "$DMG_PATH"
+            codesign --verify --verbose=2 "$DMG_PATH"
+          fi
+
+          if [[ "$HAS_NOTARY" -eq 3 ]]; then
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_NOTARY_APPLE_ID" \
+              --password "$APPLE_NOTARY_APP_PASSWORD" \
+              --team-id "$APPLE_NOTARY_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$DMG_PATH"
+            xcrun stapler validate "$DMG_PATH"
+            spctl --assess --type open --context context:primary-signature -v "$DMG_PATH"
+          elif [[ "$DEVELOPER_SIGNED" -eq 1 ]]; then
+            echo "::notice::Developer ID signed DMG created, but notarization secrets are not configured; skipping xcrun notarytool."
+          fi
+
+          ls -lh "$DMG_PATH"
+
+      - name: Clean up ephemeral signing keychain and certificate
+        if: always()
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/browserleash-signing.keychain-db" 2>/dev/null || true
+          rm -f "${RUNNER_TEMP}/developer-id.p12"
+
+      - name: Upload macOS Desktop DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-assets
+          path: ${{ runner.temp }}/desktop-macos-assets/*
+          if-no-files-found: error
+
+  build-desktop-windows:
+    name: Build Desktop (Windows amd64)
+    needs: gate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/frontend/package-lock.json
+
+      - name: Sync checkout manifests to effective release version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RELEASE_VERSION" > VERSION
+          ./scripts/sync-version.sh
+          ./scripts/sync-version.sh --check
+
+      - name: Install Wails v2 CLI
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build desktop frontend
+        working-directory: desktop/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build and package Windows Desktop archive
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+          RELEASE_BUILD_DATE: ${{ needs.gate.outputs.build_date }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $infoJson = Get-Content -Raw desktop/build/windows/info.json | ConvertFrom-Json
+          if ($infoJson.info.'0000'.ProductVersion -ne $env:RELEASE_VERSION) {
+            throw "desktop/build/windows/info.json ProductVersion ($($infoJson.info.'0000'.ProductVersion)) != RELEASE_VERSION ($($env:RELEASE_VERSION))"
+          }
+
+          $ldflags = "-s -w -X github.com/taicaile/browserleash/internal/version.Version=$env:RELEASE_VERSION -X github.com/taicaile/browserleash/internal/version.Commit=$env:RELEASE_COMMIT -X github.com/taicaile/browserleash/internal/version.BuildDate=$env:RELEASE_BUILD_DATE"
+          Push-Location desktop
+          go run ./scripts/generate_icon.go -syso-only
+          wails build -s -nopackage -ldflags $ldflags
+          if (-not (Test-Path build/bin/BrowserLeash.exe)) { throw "BrowserLeash.exe missing" }
+          $peProductVersion = (Get-Item build/bin/BrowserLeash.exe).VersionInfo.ProductVersion
+          if ($peProductVersion -ne $env:RELEASE_VERSION) {
+            throw "BrowserLeash.exe PE ProductVersion ($peProductVersion) != RELEASE_VERSION ($($env:RELEASE_VERSION))"
+          }
+          Pop-Location
+
+          $stage = Join-Path $env:RUNNER_TEMP "desktop-win-stage"
+          $outDir = Join-Path $env:RUNNER_TEMP "desktop-windows-assets"
+          New-Item -ItemType Directory -Force -Path $stage, $outDir | Out-Null
+          Copy-Item desktop/build/bin/BrowserLeash.exe $stage/
+          Copy-Item LICENSE, README.md $stage/
+          $zipPath = Join-Path $outDir "BrowserLeash-Desktop_$($env:RELEASE_VERSION)_windows_amd64.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath
+
+      - name: Upload Windows Desktop archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-assets
+          path: ${{ runner.temp }}/desktop-windows-assets/*
+          if-no-files-found: error
+
+  build-desktop-linux:
+    name: Build Desktop (Linux amd64)
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/frontend/package-lock.json
+
+      - name: Sync checkout manifests to effective release version
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RELEASE_VERSION" > VERSION
+          ./scripts/sync-version.sh
+          ./scripts/sync-version.sh --check
+
+      - name: Install Linux GTK & WebKit2GTK 4.1 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Install Wails v2 CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build desktop frontend
+        working-directory: desktop/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build and package Linux Desktop archive
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+          RELEASE_BUILD_DATE: ${{ needs.gate.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          LDFLAGS="-s -w -X github.com/taicaile/browserleash/internal/version.Version=${RELEASE_VERSION} -X github.com/taicaile/browserleash/internal/version.Commit=${RELEASE_COMMIT} -X github.com/taicaile/browserleash/internal/version.BuildDate=${RELEASE_BUILD_DATE}"
+          (cd desktop && wails build -s -tags webkit2_41 -ldflags "$LDFLAGS")
+          test -x desktop/build/bin/BrowserLeash
+
+          STAGE="${RUNNER_TEMP}/desktop-linux-stage"
+          OUT_DIR="${RUNNER_TEMP}/desktop-linux-assets"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE" "$OUT_DIR"
+          cp desktop/build/bin/BrowserLeash LICENSE README.md "$STAGE/"
+          tar -C "$STAGE" -czf "${OUT_DIR}/BrowserLeash-Desktop_${RELEASE_VERSION}_linux_amd64.tar.gz" BrowserLeash LICENSE README.md
+          ls -lh "$OUT_DIR"
+
+      - name: Upload Linux Desktop archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-assets
+          path: ${{ runner.temp }}/desktop-linux-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Checksums & Publish GitHub Release
+    needs: [gate, build-cli, build-desktop-macos, build-desktop-windows, build-desktop-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify case-folded filename uniqueness across all release assets
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          names = sorted(os.listdir("release-assets"))
+          seen = {}
+          for name in names:
+              key = name.lower()
+              if key in seen:
+                  print(f"error: case-insensitive asset filename collision: {seen[key]!r} vs {name!r}", file=sys.stderr)
+                  sys.exit(1)
+              seen[key] = name
+          print(f"OK: {len(names)} release asset filenames are unique after case-folding.")
+          PY
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sh -c 'sha256sum * > SHA256SUMS.txt'
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Validate Homebrew Formula & Cask rendering against release checksums
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          ./scripts/render-homebrew.sh \
+            --version "$RELEASE_VERSION" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --output-dir "${RUNNER_TEMP}/homebrew-preview"
+
+      - name: Upload SHA256SUMS.txt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tag pushes only)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.gate.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.gate.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=()
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+
+          gh release create "$RELEASE_TAG" \
+            release-assets/* \
+            --title "BrowserLeash ${RELEASE_TAG}" \
+            --generate-notes \
+            "${PRERELEASE_FLAG[@]}"
+
+      - name: Dry-run summary
+        if: github.event_name != 'push'
+        run: |
+          echo "::notice::Dry-run completed for v${{ needs.gate.outputs.version }}. Releases are published exclusively from SemVer tag pushes (v*.*.*)."
+
+  homebrew-tap:
+    name: Update Homebrew Tap (taicaile/homebrew-tap)
+    needs: [gate, publish]
+    if: github.event_name == 'push' && needs.gate.outputs.is_prerelease != 'true' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew Tap token availability
+        id: tap_auth
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::HOMEBREW_TAP_TOKEN secret is not configured; skipping Homebrew tap update."
+          fi
+
+      - name: Checkout browserleash templates
+        if: steps.tap_auth.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: browserleash
+
+      - name: Download release SHA256SUMS.txt
+        if: steps.tap_auth.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: checksums
+
+      - name: Checkout taicaile/homebrew-tap
+        if: steps.tap_auth.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: taicaile/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Render Formula and Cask into tap repository
+        if: steps.tap_auth.outputs.enabled == 'true'
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          ./browserleash/scripts/render-homebrew.sh \
+            --version "$RELEASE_VERSION" \
+            --checksums checksums/SHA256SUMS.txt \
+            --output-dir homebrew-tap
+
+      - name: Commit and push updated Formula and Cask
+        if: steps.tap_auth.outputs.enabled == 'true'
+        working-directory: homebrew-tap
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/browserleash.rb Casks/browserleash.rb
+          if git diff --cached --quiet; then
+            echo "Homebrew tap is already up to date for v${RELEASE_VERSION}."
+            exit 0
+          fi
+          git commit -m "chore(release): update browserleash formula and cask to v${RELEASE_VERSION}"
+          git push origin HEAD

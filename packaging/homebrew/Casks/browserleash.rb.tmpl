@@ -1,0 +1,20 @@
+cask "browserleash" do
+  version "{{VERSION}}"
+  sha256 "{{SHA256_DARWIN_DMG}}"
+
+  url "https://github.com/taicaile/browserleash/releases/download/v#{version}/BrowserLeash-Desktop_#{version}_darwin_universal.dmg"
+  name "BrowserLeash"
+  desc "Permission Firewall for AI in Chrome"
+  homepage "https://browserleash.taicaile.com"
+
+  depends_on macos: :monterey
+
+  app "BrowserLeash.app"
+
+  zap trash: [
+    "~/.browserleash",
+    "~/Library/Caches/io.github.taicaile.browserleash",
+    "~/Library/Preferences/io.github.taicaile.browserleash.plist",
+    "~/Library/WebKit/io.github.taicaile.browserleash",
+  ]
+end

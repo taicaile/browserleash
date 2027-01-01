@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-platform="mac">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='5 5 110 110'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fbfbfd'/%3E%3Cstop offset='52%25' stop-color='%23f1f5f9'/%3E%3Cstop offset='100%25' stop-color='%23dce4ee'/%3E%3C/linearGradient%3E%3ClinearGradient id='hd' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23273549'/%3E%3Cstop offset='100%25' stop-color='%230f172a'/%3E%3C/linearGradient%3E%3ClinearGradient id='cl' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%2334d399'/%3E%3Cstop offset='35%25' stop-color='%2310b981'/%3E%3Cstop offset='100%25' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='6' y='6' width='108' height='108' rx='25' fill='url(%23bg)' stroke='rgba(15,23,42,0.16)' stroke-width='2.5'/%3E%3Cg transform='translate(60 59) scale(1.08) translate(-60 -59)'%3E%3Ccircle cx='60' cy='88' r='6.2' fill='none' stroke='%23059669' stroke-width='4.2'/%3E%3Cpath d='M33.5 46.5 L36.2 26.5 C36.8 22 39.2 21.6 42 24.4 L51.2 34.8 H68.8 L78 24.4 C80.8 21.6 83.2 22 83.8 26.5 L86.5 46.5 L87.8 53.2 C88.2 58.2 84.4 65.4 76.8 72.6 L74.2 75.5 V80.5 H45.8 V75.5 L43.2 72.6 C35.6 65.4 31.8 58.2 32.2 53.2 Z' fill='url(%23hd)'/%3E%3Cpath d='M56.4 48 H63.6 L69.2 62.5 L66 73.2 H54 L50.8 62.5 Z' fill='%23334155' opacity='0.55'/%3E%3Ccircle cx='48.2' cy='49.8' r='3.8' fill='%23ffffff'/%3E%3Ccircle cx='71.8' cy='49.8' r='3.8' fill='%23ffffff'/%3E%3Cpath d='M54.8 60.4 H65.2 L64.4 63 L60 66.8 L55.6 63 Z' fill='%23cbd5e1'/%3E%3Crect x='40.5' y='73.5' width='39' height='9.6' rx='4.8' fill='url(%23cl)'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <script>
+      (function () {
+        var theme = 'light';
+        try {
+          var saved = window.localStorage && (window.localStorage.getItem('browserleash_theme') || window.localStorage.getItem('cdpproxy_theme'));
+          if (saved === 'dark') {
+            theme = 'dark';
+          }
+        } catch (_) {}
+        var root = document.documentElement;
+        root.dataset.theme = theme;
+        var ua = (navigator.platform || '') + ' ' + (navigator.userAgent || '');
+        var platform = /mac/i.test(ua) ? 'mac' : (/win/i.test(ua) ? 'windows' : 'linux');
+        root.dataset.platform = platform;
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.setAttribute('content', theme);
+        }
+      })();
+    </script>
+    <title>BrowserLeash</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Unified 48px single-row macOS toolbar (Guard | Activity | Rules centered; traffic-light safe zone collapses on Windows/Linux) -->
+      <header id="app-titlebar" class="titlebar" data-wails-drag>
+        <div class="titlebar-safe-left" aria-hidden="true"></div>
+        <nav class="titlebar-nav" aria-label="Main navigation">
+          <div class="top-tabs-group" role="tablist" aria-label="BrowserLeash sections" data-wails-no-drag>
+            <button
+              id="tab-guard"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-guard"
+              tabindex="0"
+              data-tab="guard"
+              class="tab-btn is-active"
+            >
+              Guard
+            </button>
+            <button
+              id="tab-activity"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-activity"
+              tabindex="-1"
+              data-tab="activity"
+              class="tab-btn"
+            >
+              <span>Activity</span>
+              <span id="activity-tab-badge" class="tab-badge is-muted tabular">0</span>
+            </button>
+            <button
+              id="tab-rules"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-rules"
+              tabindex="-1"
+              data-tab="rules"
+              class="tab-btn"
+            >
+              Rules
+            </button>
+          </div>
+        </nav>
+        <div class="titlebar-right" data-wails-no-drag>
+          <span id="cli-badge" class="pill pill-gray titlebar-cli-badge" hidden>External</span>
+          <button
+            id="theme-toggle-btn"
+            type="button"
+            class="icon-btn theme-toggle-btn"
+            aria-label="Switch to dark theme"
+            title="Switch to dark theme"
+            data-theme-state="light"
+          >
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+              <path
+                d="M20.2 14.4A8.2 8.2 0 0 1 9.6 3.8a8.4 8.4 0 1 0 10.6 10.6Z"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.9" />
+              <path
+                d="M12 2.75V5M12 19v2.25M4.75 12H2.5M21.5 12h-2.25M6.34 6.34 4.75 4.75M19.25 19.25l-1.59-1.59M17.66 6.34l1.59-1.59M4.75 19.25l1.59-1.59"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section id="full-access-banner" class="alert-banner alert-amber" role="status" hidden>
+        <div class="alert-row">
+          <div class="alert-text-col">
+            <div id="full-access-countdown" class="alert-title tabular">Full Access active</div>
+            <div class="alert-sub">AI can see private sites and local files and act freely.</div>
+          </div>
+          <button id="full-access-end-btn" type="button" class="btn btn-danger btn-sm">Lock now</button>
+        </div>
+      </section>
+
+      <!-- Scrollable Calm Body -->
+      <main class="main-scroll">
+        <!-- Contextual Alert Banners (ONLY rendered when active) -->
+        <div id="contextual-banners" class="contextual-banners">
+          <!-- Pending HITL Risky Action Approval Banner -->
+          <section id="approval-card" class="alert-banner alert-amber approval-card" role="region" aria-label="Pending AI Approval" hidden>
+            <div class="approval-timer-bar" aria-hidden="true">
+              <div id="approval-timer-fill" class="approval-timer-fill"></div>
+            </div>
+            <div class="approval-top">
+              <div class="approval-badges">
+                <span id="approval-kind-label" class="alert-title">Approval Needed</span>
+                <span id="approval-domain-badge" class="pill pill-amber approval-domain" hidden></span>
+                <span id="approval-queue-pill" class="pill pill-gray" hidden></span>
+              </div>
+              <span id="approval-countdown" class="approval-countdown tabular">60s left</span>
+            </div>
+            <p id="approval-headline" class="alert-sub approval-headline">AI wants to run JavaScript</p>
+            <div id="approval-actions" class="alert-actions"></div>
+          </section>
+
+          <!-- Active 15-Minute Site Grants Strip (hidden when empty) -->
+          <div id="grants-strip" class="grants-strip" role="region" aria-label="Temporary Site Access" hidden>
+            <span class="grants-label">15m access:</span>
+            <div id="grants-pills" class="grants-pills"></div>
+            <button id="grants-revoke-all-btn" type="button" class="btn-link">Revoke</button>
+          </div>
+
+          <!-- Non-Fatal Notice / Policy Warning Banner -->
+          <div id="notice-banner" class="notice-banner" role="status" hidden></div>
+        </div>
+
+        <!-- ================= TAB 1: GUARD ================= -->
+        <section id="panel-guard" class="tab-panel" role="tabpanel" aria-labelledby="tab-guard">
+          <!-- 1. Chrome Protection Hero Card -->
+          <section id="hero-card" class="card hero-card" aria-live="polite">
+            <!-- Disconnected Guided 2-Step Onboarding -->
+            <div id="hero-disconnected" class="hero-disconnected">
+              <div class="hero-row">
+                <div class="hero-main">
+                  <span class="status-dot dot-off" aria-hidden="true"></span>
+                  <div class="hero-copy">
+                    <h1 id="disconnected-title" class="hero-title">Chrome not connected</h1>
+                    <p id="disconnected-sub" class="hero-sub">Turn on remote debugging once.</p>
+                  </div>
+                </div>
+                <span id="disconnected-pill" class="pill pill-gray">Not connected</span>
+              </div>
+
+              <div class="step-box">
+                <div class="step-row">
+                  <span class="step-num" aria-hidden="true">1</span>
+                  <div class="step-body">
+                    <div id="step1-lead" class="step-lead">
+                      <strong id="step1-lead-strong">Open in Chrome</strong><span id="step1-lead-mid"> and turn on </span><em>Remote Debugging</em><span id="step1-lead-tail">:</span>
+                    </div>
+                    <div class="step-inline-actions">
+                      <button id="hero-copy-debug-url-btn" type="button" class="btn btn-sm">
+                        <span id="hero-copy-debug-url-label">Copy chrome://inspect/#remote-debugging</span>
+                      </button>
+                      <span id="chrome-debug-chip" class="pill pill-gray" hidden>
+                        <span id="chrome-debug-chip-text"></span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="step-row step-row-connect">
+                  <span class="step-num" aria-hidden="true">2</span>
+                  <div class="step-body step-connect-body">
+                    <div class="step-target-row">
+                      <label for="browser-target-select" class="target-label">Browser</label>
+                      <select id="browser-target-select" class="target-select">
+                        <option id="browser-target-auto-option" value="auto">Chrome (Auto-detect)</option>
+                        <option value="chrome">Chrome</option>
+                        <option value="brave">Brave</option>
+                        <option value="edge">Edge</option>
+                        <option value="arc">Arc</option>
+                        <option value="custom">Custom port…</option>
+                      </select>
+                      <div id="custom-port-wrap" class="custom-port-wrap" hidden>
+                        <span class="custom-port-prefix" aria-hidden="true">127.0.0.1:</span>
+                        <input
+                          id="custom-port-input"
+                          type="text"
+                          inputmode="numeric"
+                          value="9222"
+                          placeholder="9222"
+                          autocomplete="off"
+                          spellcheck="false"
+                          class="custom-port-input"
+                          aria-label="Custom loopback port (127.0.0.1)"
+                        />
+                      </div>
+                      <button id="connect-btn" type="button" class="btn btn-primary btn-sm step-connect-btn">
+                        Connect Chrome
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="connect-hint" class="inline-hint" role="status" hidden></div>
+            </div>
+
+            <!-- Connected / Paused Hero View -->
+            <div id="hero-connected" class="hero-connected" hidden>
+              <div class="hero-row">
+                <div class="hero-main">
+                  <span id="connected-status-dot" class="status-dot dot-ready" aria-hidden="true"></span>
+                  <div class="hero-copy">
+                    <h1 id="status-title" class="hero-title">Chrome ready</h1>
+                    <div class="hero-sub-row">
+                      <p id="status-subtitle" class="hero-sub">Google Chrome · port 9222</p>
+                      <span id="hero-live-traffic-badge" class="pill pill-green hero-live-badge" hidden>Live AI traffic verified</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="hero-right-controls">
+                  <span id="connected-status-pill" class="pill pill-blue">Waiting for AI</span>
+                  <button id="pause-btn" type="button" class="btn btn-sm">Pause</button>
+                  <button id="resume-btn" type="button" class="btn btn-primary btn-sm" hidden>Resume</button>
+                </div>
+              </div>
+
+              <p id="hero-waiting-guidance" class="hero-waiting-guidance" hidden>
+                Connect an AI tool below or copy the setup prompt to route traffic through BrowserLeash.
+              </p>
+
+              <div class="meta-strip">
+                <button
+                  id="visible-tabs-trigger"
+                  type="button"
+                  class="link-chip"
+                  aria-haspopup="dialog"
+                >
+                  <span id="visible-tabs-trigger-text">0 tabs visible · 0 private hidden ▾</span>
+                </button>
+                <div class="meta-strip-actions">
+                  <button id="hero-focus-browser-btn" type="button" class="btn btn-sm" title="Bring the connected browser window to the front">
+                    <span id="hero-focus-browser-label">Show window</span>
+                  </button>
+                  <button id="close-ai-tabs-btn" type="button" class="btn btn-sm" hidden>Close AI Tabs (0)</button>
+                  <button id="disconnect-btn" type="button" class="btn btn-ghost btn-sm" title="Disconnect BrowserLeash from browser">
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. AI Permission Level (Strict 0px Height Jump Across All 3 Modes) -->
+          <section id="mode-card" class="card mode-card">
+            <div class="card-hd">
+              <h2 class="card-title">AI Permission Level</h2>
+              <span id="mode-active-pill" class="pill pill-blue">Auto on normal</span>
+            </div>
+            <div
+              id="mode-radiogroup"
+              class="seg-3"
+              role="radiogroup"
+              aria-label="AI Permission Level"
+            >
+              <button
+                id="mode-look-only"
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                data-mode="look_only"
+                class="seg-btn"
+              >
+                Read only
+              </button>
+              <button
+                id="mode-ask-risky"
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                data-mode="ask_risky"
+                class="seg-btn"
+              >
+                Ask first
+              </button>
+              <button
+                id="mode-safe-assist"
+                type="button"
+                role="radio"
+                aria-checked="true"
+                tabindex="0"
+                data-mode="safe_assist"
+                class="seg-btn is-active"
+              >
+                Auto (safe)
+              </button>
+            </div>
+            <p id="mode-description" class="mode-desc">
+              AI works freely on normal tabs. Banks, email, password managers, and custom private sites stay hidden.
+            </p>
+            <div id="mode-exceptions-strip" class="mode-exceptions-strip" hidden>
+              <span id="mode-exceptions-text" class="mode-exceptions-text"></span>
+              <button id="mode-exceptions-manage-btn" type="button" class="btn-link">Manage in Rules</button>
+            </div>
+          </section>
+
+          <!-- 3. AI Tools on This Computer (Real OS Auto-Detection) -->
+          <section id="tools-card" class="card tools-card">
+            <div class="card-hd">
+              <h2 class="card-title">AI Tools on This Computer</h2>
+              <span id="tool-status-pill" class="pill pill-gray">0 detected</span>
+            </div>
+
+            <template id="terminal-symbol">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 4 6.5 8 2.5 12 M8 12h5.5"/>
+              </svg>
+            </template>
+            <div id="detected-tools-list" class="tools-list"></div>
+
+            <div id="other-ai-prompt-row" class="other-ai-prompt-row">
+              <div class="other-ai-prompt-copy">
+                <div class="other-ai-prompt-title">Using another AI tool?</div>
+              </div>
+              <button id="copy-setup-prompt-btn" type="button" class="btn btn-sm other-ai-prompt-btn">
+                Copy Setup Prompt
+              </button>
+            </div>
+            <div id="setup-prompt-handshake" class="setup-prompt-handshake" role="status" aria-live="polite" hidden>
+              <span id="setup-prompt-handshake-dot" class="handshake-dot" aria-hidden="true"></span>
+              <span id="setup-prompt-handshake-text"></span>
+            </div>
+
+            <p id="tools-helper-note" class="tools-helper-note">
+              <span id="tools-helper-text">Quitting BrowserLeash restores configs saved with Connect.</span>
+              <button id="change-quit" class="btn-link" type="button" aria-label="Change quit behavior">Change</button>
+            </p>
+
+            <div class="tools-footer-row">
+              <details id="tool-expert-details" class="disclosure">
+                <summary class="disclosure-summary">Manual endpoint &amp; JSON (Expert)</summary>
+                <div class="disclosure-body">
+                  <div class="expert-flag-row">
+                    <code id="expert-browser-url-flag" class="code-box">--browserUrl &lt;local-proxy&gt;</code>
+                    <button id="copy-expert-flag-btn" type="button" class="btn btn-sm">Copy</button>
+                  </div>
+                  <div id="undetected-tools-list" class="undetected-tools-list"></div>
+                  <div class="expert-other-row">
+                    <span class="expert-other-label">Other MCP client</span>
+                    <button id="copy-other-snippet-btn" type="button" class="btn btn-sm">Copy JSON</button>
+                  </div>
+                  <pre id="expert-snippet-preview" class="code-pre" hidden><code id="expert-snippet-code"></code></pre>
+                </div>
+              </details>
+              <button id="tools-restore-quit-btn" type="button" class="btn-link tools-restore-quit-link" hidden>Restore all &amp; Quit</button>
+            </div>
+            <a class="tool-request" id="tool-request" href="https://github.com/taicaile/browserleash/issues/new?template=add-ai-tool.yml" target="_blank" rel="noopener noreferrer">Don't see your AI tool? Request or submit on GitHub →</a>
+          </section>
+        </section>
+
+        <!-- ================= TAB 2: ACTIVITY ================= -->
+        <section id="panel-activity" class="tab-panel" role="tabpanel" aria-labelledby="tab-activity" hidden>
+          <section class="card activity-card">
+            <div class="card-hd">
+              <h2 class="card-title">Live Guard Log</h2>
+              <span id="activity-summary-pill" class="pill pill-gray">Waiting for Chrome</span>
+            </div>
+
+            <div id="shield-test-banner" class="shield-test-banner" role="status" aria-live="polite" hidden></div>
+
+            <div id="activity-list" class="activity-list" aria-live="off">
+              <div class="empty-state-box">
+                <p class="empty-state-text">
+                  Once Chrome is connected, blocked private tabs and risky AI actions will appear here in real time.
+                </p>
+              </div>
+            </div>
+
+            <div id="activity-footer" class="meta-strip activity-footer">
+              <div class="activity-live-meta">
+                <span id="activity-live-dot" class="live-dot dot-idle" aria-hidden="true"></span>
+                <span id="activity-live-text" class="activity-live-text">Waiting for Chrome</span>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <!-- ================= TAB 3: RULES ================= -->
+        <section id="panel-rules" class="tab-panel" role="tabpanel" aria-labelledby="tab-rules" hidden>
+          <section id="quit-card" class="card">
+            <div class="card-hd"><h2 class="card-title">On Quit</h2></div>
+            <div class="seg-3 quit-options" role="radiogroup" aria-label="When BrowserLeash quits" aria-describedby="quit-description">
+              <button type="button" class="seg-btn is-active" role="radio" aria-checked="true" data-quit="restore_on_quit">Restore tools (Default)</button>
+              <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-quit="keep_protected">Keep AI blocked</button>
+            </div>
+            <p id="quit-description" class="mode-desc" aria-live="polite"></p>
+          </section>
+
+          <!-- Unified Private Sites Card -->
+          <section id="rules-sites-card" class="card">
+            <div class="card-hd">
+              <h2 class="card-title">Private Sites</h2>
+              <span id="rules-sites-pill" class="pill pill-gray">88 hidden</span>
+            </div>
+
+            <div class="rules-section rules-hidden-section">
+              <div class="rules-section-hd">
+                <span class="rules-section-title">Hidden from AI</span>
+                <div class="rules-io-actions">
+                  <button id="rules-import-open-btn" type="button" class="btn btn-xs">Import…</button>
+                  <button id="rules-export-open-btn" type="button" class="btn btn-xs">Export</button>
+                </div>
+              </div>
+              <p id="rules-sites-sub" class="card-sub">
+                Banks, email, password managers, and sites you add stay invisible to AI by default.
+              </p>
+              <div id="rules-custom-chips" class="rule-chip-wrap" hidden></div>
+              <form id="custom-site-form" class="input-row" novalidate>
+                <input
+                  id="custom-site-input"
+                  type="text"
+                  placeholder="admin.myapp.com"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  maxlength="260"
+                  aria-label="Hide domain from AI"
+                  aria-describedby="custom-site-hint"
+                />
+                <button id="custom-site-add-btn" type="submit" class="btn btn-sm">Hide</button>
+              </form>
+              <p id="custom-site-hint" class="input-hint">
+                Supports exact domains, *.domain.com, domain.com/path/*, and host:port
+              </p>
+              <p id="custom-site-error" class="form-error" role="alert" hidden></p>
+
+              <details id="builtin-sites-details" class="disclosure">
+                <summary class="disclosure-summary">View built-in protected sites (<span id="builtin-sites-count">88</span>)</summary>
+                <div class="disclosure-body">
+                  <p id="builtin-defaults-disabled-note" class="form-note" hidden>
+                    Built-in protected sites are disabled in policy.yaml.
+                  </p>
+                  <div id="builtin-categories-container" class="builtin-categories-container"></div>
+                  <div id="allowed-sites-section" class="allowed-sites-section" hidden>
+                    <div class="sub-label">Other allowed exceptions</div>
+                    <ul id="allowed-sites-list" class="builtin-sites-list"></ul>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div id="allowed-exceptions-section" class="rules-section rules-exceptions-section">
+              <div class="rules-section-hd">
+                <span class="rules-section-title">Exceptions · Let AI see</span>
+                <span id="exceptions-scope-pill" class="pill pill-gray">Exact domains only</span>
+              </div>
+              <p id="exception-note" class="card-sub">
+                Let AI see one specific built-in site (exact domain only, e.g. mail.google.com). Other private sites and chrome:// stay hidden.
+              </p>
+              <div id="exception-chips" class="rule-chip-wrap" hidden></div>
+              <form id="exception-form" class="input-row" novalidate>
+                <input
+                  id="exception-input"
+                  type="text"
+                  placeholder="mail.google.com"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  maxlength="254"
+                  aria-label="Allow specific built-in site"
+                />
+                <button id="exception-add" type="submit" class="btn btn-sm">Allow</button>
+              </form>
+              <p id="exception-error" class="form-error" role="alert" hidden></p>
+            </div>
+          </section>
+
+          <!-- Advanced & Expert -->
+          <section id="rules-advanced-card" class="card">
+            <div class="card-hd">
+              <h2 class="card-title">Advanced &amp; Expert</h2>
+              <span class="pill pill-gray">Optional</span>
+            </div>
+
+            <div class="adv-row">
+              <div class="adv-info">
+                <div class="adv-name">Temporarily Allow Private Sites</div>
+                <div id="rules-full-access-sub" class="adv-sub">Let AI see hidden sites and local files and act freely across tabs for 5–30 min or until you quit.</div>
+                <p id="rules-full-access-hint" class="adv-hint" hidden></p>
+              </div>
+              <div class="adv-action">
+                <button
+                  id="full-access-open-btn"
+                  type="button"
+                  class="btn btn-sm"
+                  disabled
+                >
+                  Allow temporarily…
+                </button>
+                <button id="rules-full-access-end-btn" type="button" class="btn btn-danger btn-sm" hidden>
+                  Lock now
+                </button>
+              </div>
+            </div>
+
+            <div class="adv-row">
+              <div class="adv-info">
+                <div class="adv-name">Local Proxy Endpoint</div>
+                <div class="adv-sub">For custom scripts or unlisted AI tools</div>
+                <div class="proxy-endpoint-line">
+                  <code id="rules-proxy-url" class="proxy-url-code">Localhost proxy</code>
+                  <span id="rules-proxy-state" class="proxy-status-badge is-stopped">
+                    <span class="proxy-status-dot" aria-hidden="true"></span>
+                    <span id="rules-proxy-state-text">Stopped</span>
+                  </span>
+                </div>
+              </div>
+              <button id="copy-proxy-url-btn" type="button" class="btn btn-sm">Copy</button>
+            </div>
+
+            <div class="adv-row">
+              <div class="adv-info">
+                <div class="adv-name">Restore All Tools &amp; Quit</div>
+                <div id="rules-restore-quit-sub" class="adv-sub">Restore original MCP configs for all BrowserLeash-connected AI tools, stop the proxy, and quit.</div>
+              </div>
+              <button id="rules-restore-quit-btn" type="button" class="btn btn-sm" disabled>Restore all &amp; Quit</button>
+            </div>
+
+            <div class="adv-row adv-row-last">
+              <div class="adv-info">
+                <div class="adv-name"><span id="app-version">BrowserLeash</span></div>
+                <div id="update-message" class="adv-sub">Manual check only · zero telemetry</div>
+              </div>
+              <div class="adv-action">
+                <button id="open-release-btn" type="button" class="btn btn-sm" hidden>Release notes</button>
+                <button id="check-updates-btn" type="button" class="btn btn-sm">Check for Updates…</button>
+              </div>
+            </div>
+          </section>
+        </section>
+      </main>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Native Modal Dialog: Tabs Visible to AI -->
+    <dialog id="visible-tabs-dialog" class="modal-dialog" closedby="any" aria-labelledby="visible-tabs-title">
+      <div class="dialog-inner">
+        <div class="dialog-header-row">
+          <h1 id="visible-tabs-title" class="dialog-title">Tabs Visible to AI</h1>
+          <span id="visible-tabs-count-pill" class="pill pill-green tabular">0 visible</span>
+        </div>
+        <p id="visible-tabs-dialog-note" class="dialog-note">
+          Only these open tabs are visible to connected AI tools. URLs, query parameters, and private sites are never shown.
+        </p>
+
+        <div class="tabs-dialog-body">
+          <p id="visible-tabs-empty" class="tabs-empty-note" hidden></p>
+          <ul id="visible-tabs-list" class="visible-tabs-list"></ul>
+          <p id="visible-tabs-truncated-note" class="tabs-truncated-note" hidden></p>
+        </div>
+
+        <div id="visible-tabs-hidden-bar" class="tabs-hidden-bar">
+          <span id="visible-tabs-hidden-text">0 private tabs hidden by Private Sites.</span>
+        </div>
+
+        <p id="visible-tabs-focus-feedback" class="tabs-focus-feedback" role="status" hidden></p>
+
+        <div class="dialog-footer">
+          <button id="visible-tabs-focus-btn" type="button" class="btn btn-sm">
+            <span id="visible-tabs-focus-label">Show window</span>
+          </button>
+          <form method="dialog">
+            <button type="submit" value="done" class="btn btn-primary btn-sm">Done</button>
+          </form>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Temporarily Allow Private Sites 2-Step Confirmation -->
+    <dialog id="full-access-dialog" class="modal-dialog" closedby="closerequest" aria-labelledby="full-access-title">
+      <div class="dialog-inner">
+        <div class="dialog-header-row">
+          <h1 id="full-access-title" class="dialog-title">Allow Temporary Full Access?</h1>
+          <span class="pill pill-amber">Auto-locks</span>
+        </div>
+        <p class="full-access-warning">
+          AI tools will temporarily see <strong>all tabs</strong> — including hidden private sites (Gmail, banks, logins, custom rules) and local <code>file://</code> tabs — and can <strong>click, type, and run scripts</strong> across tabs without asking, even if Read only or Ask first is selected.
+        </p>
+        <p class="dialog-note">
+          <code>chrome://</code> settings and browser extensions ALWAYS remain hidden. Your normal rules resume when the timer ends, when you quit BrowserLeash, or when you click Lock now.
+        </p>
+        <div class="duration-row">
+          <span class="duration-label">Duration</span>
+          <div id="full-access-duration-group" class="duration-group" role="radiogroup" aria-label="Temporary allow duration">
+            <button type="button" role="radio" aria-checked="false" data-minutes="5" class="duration-pill">5 min</button>
+            <button type="button" role="radio" aria-checked="true" data-minutes="15" class="duration-pill is-selected">15 min</button>
+            <button type="button" role="radio" aria-checked="false" data-minutes="30" class="duration-pill">30 min</button>
+            <button type="button" role="radio" aria-checked="false" data-minutes="until_quit" class="duration-pill">Until quit</button>
+          </div>
+        </div>
+        <p id="duration-note" class="dialog-note"></p>
+        <div class="dialog-footer">
+          <button id="full-access-cancel-btn" type="button" class="btn btn-sm" autofocus>Cancel</button>
+          <button id="full-access-confirm-btn" type="button" class="btn btn-danger btn-sm">Allow for 15 min</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Import Private Sites -->
+    <dialog id="import-rules-dialog" class="modal-dialog" closedby="any" aria-labelledby="import-rules-title">
+      <div class="dialog-inner">
+        <div class="dialog-header-row">
+          <h1 id="import-rules-title" class="dialog-title">Import Private Sites</h1>
+          <button id="import-rules-file-btn" type="button" class="btn btn-xs">Load file…</button>
+          <input id="import-rules-file-input" type="file" accept=".json,.yaml,.yml,.txt" hidden />
+        </div>
+        <p class="dialog-note">
+          Paste domains, YAML or BrowserLeash JSON. Only JSON can add exact exceptions, after you confirm them.
+        </p>
+        <textarea
+          id="import-rules-textarea"
+          class="rules-textarea"
+          rows="6"
+          spellcheck="false"
+          placeholder="admin.myapp.com&#10;*.internal.company.com&#10;# Comments are ignored"
+          aria-label="Domains, YAML or JSON to import"
+        ></textarea>
+        <label id="import-confirm" hidden><input type="checkbox" id="import-allow" /> Allow AI on these exact sites under your normal permissions<span id="import-hosts"></span></label>
+        <div id="import-rules-result" class="import-result-box" role="status" hidden></div>
+        <div class="dialog-footer">
+          <button id="import-rules-cancel-btn" type="button" class="btn btn-sm">Close</button>
+          <button id="import-rules-submit-btn" type="button" class="btn btn-primary btn-sm">Import hidden sites</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Export Custom Rules -->
+    <dialog id="export-rules-dialog" class="modal-dialog" closedby="any" aria-labelledby="export-rules-title">
+      <div class="dialog-inner">
+        <div class="dialog-header-row">
+          <h1 id="export-rules-title" class="dialog-title">Export Custom Rules</h1>
+          <div id="export-format-group" class="duration-group" role="radiogroup" aria-label="Export format">
+            <button type="button" role="radio" aria-checked="false" data-format="json" class="duration-pill">JSON</button>
+            <button type="button" role="radio" aria-checked="true" data-format="yaml" class="duration-pill is-selected">YAML</button>
+            <button type="button" role="radio" aria-checked="false" data-format="text" class="duration-pill">Plain text</button>
+          </div>
+        </div>
+        <p class="dialog-note">
+          JSON includes exact exceptions. YAML and plain text import hidden sites only.
+        </p>
+        <pre id="export-rules-preview" class="code-pre export-preview"><code id="export-rules-code"></code></pre>
+        <div class="dialog-footer">
+          <button id="export-rules-save-btn" type="button" class="btn btn-sm">Save .yaml…</button>
+          <div class="dialog-footer-right">
+            <button id="export-rules-copy-btn" type="button" class="btn btn-primary btn-sm">Copy shareable rules</button>
+            <button id="export-rules-close-btn" type="button" class="btn btn-sm">Done</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Restore All Tools & Quit Confirmation -->
+    <dialog id="restore-quit-dialog" class="modal-dialog" closedby="closerequest" aria-labelledby="restore-quit-title">
+      <div class="dialog-inner">
+        <div class="dialog-header-row">
+          <h1 id="restore-quit-title" class="dialog-title">Restore All Tools &amp; Quit?</h1>
+          <span class="pill pill-gray">Safe exit</span>
+        </div>
+        <p id="restore-quit-summary" class="dialog-note">
+          BrowserLeash will restore the original MCP config for your connected AI tools without touching any other MCP servers or settings, stop the local proxy, and quit.
+        </p>
+        <p id="restore-quit-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-footer">
+          <button id="restore-quit-cancel-btn" type="button" class="btn btn-sm" autofocus>Cancel</button>
+          <button id="force-quit-btn" type="button" class="btn btn-sm" hidden>Force Quit</button>
+          <button id="restore-quit-confirm-btn" type="button" class="btn btn-primary btn-sm">Restore all &amp; Quit</button>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

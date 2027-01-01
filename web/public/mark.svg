@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <title>BrowserLeash</title>
+  <rect width="36" height="36" rx="9" fill="#2456eb"/>
+  <g stroke="white" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8.2 17 10 6.7l5.5 4.7h5L26 6.7 27.8 17l-4.5 6H12.7z"/>
+    <path d="M12.5 27h11"/>
+  </g>
+  <circle cx="18" cy="29" r="2" fill="white"/>
+</svg>

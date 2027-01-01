@@ -1,0 +1,57 @@
+name: Add or Request an AI Agent / Harness
+description: Suggest an AI tool for BrowserLeash detection and setup.
+title: "[AI tool] "
+body:
+  - type: markdown
+    attributes:
+      value: Use public links and generic paths only. Remove usernames, tokens, private URLs and configuration secrets.
+  - type: input
+    id: tool
+    attributes:
+      label: Tool or harness name
+    validations:
+      required: true
+  - type: input
+    id: website
+    attributes:
+      label: Website or repository URL
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options: [cli, ide, harness, desktop]
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: Detection paths or executable names
+      description: Include known install locations. Mark untested platforms as unknown.
+      value: |
+        macOS:
+        Linux:
+        Windows:
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection method
+      multiple: true
+      options: [MCP JSON, CLI command, CDP endpoint, Other or unknown]
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Config file path or setup steps
+      description: Where do users add the server and how do they verify it?
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Setup documentation URL
+      placeholder: https://example.com/docs/mcp

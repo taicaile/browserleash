@@ -1,0 +1,116 @@
+{
+  "$schema": "./tools.schema.json",
+  "tools": [
+    {
+      "id": "orca", "name": "Orca", "category": "harness",
+      "strategy": "guided_harness",
+      "detect": {
+        "home": [".orca"],
+        "darwin": ["Orca.app"],
+        "windows": ["Programs/Orca/Orca.exe"]
+      },
+      "guide": {
+        "snippet": "command",
+        "where": "Orca Settings → MCP servers (or Skills & MCP) → Add a server → Custom server. Paste and choose Add.",
+        "instructions": "Check `orca mcp list --environment local --json` for duplicates without printing private values. This CLI lists servers only. Use Orca’s local Settings UI if available, otherwise ask me to paste the command there. Verify the listing again and use a new chat turn. Never edit Orca’s private state."
+      }
+    },
+    {
+      "id": "gemini", "name": "Gemini CLI", "label": "Gemini", "category": "cli",
+      "strategy": "auto_file",
+      "detect": { "bin": ["gemini"], "home": [".gemini"] },
+      "config": { "format": "json", "path": ".gemini/settings.json", "restart": "Restart Gemini CLI to activate." }
+    },
+    {
+      "id": "claude", "name": "Claude Code", "label": "Claude", "category": "cli",
+      "strategy": "auto_file",
+      "detect": { "bin": ["claude"], "home": [".claude", ".claude.json"] },
+      "config": { "format": "json", "path": ".claude.json", "restart": "Restart Claude Code to activate." }
+    },
+    {
+      "id": "claude_desktop", "name": "Claude Desktop", "category": "desktop",
+      "strategy": "auto_file",
+      "detect": {
+        "darwin": ["Claude.app"],
+        "windows": ["AnthropicClaude/claude.exe", "Programs/claude/Claude.exe"]
+      },
+      "config": {
+        "format": "json", "path": ".config/Claude/claude_desktop_config.json",
+        "darwin": "Library/Application Support/Claude/claude_desktop_config.json",
+        "windows": "Claude/claude_desktop_config.json",
+        "restart": "Restart Claude Desktop to activate."
+      }
+    },
+    {
+      "id": "cursor", "name": "Cursor", "avatar": "⌘", "category": "ide",
+      "strategy": "auto_file",
+      "detect": {
+        "bin": ["cursor"], "home": [".cursor"], "darwin": ["Cursor.app"],
+        "linux": [".local/share/applications/cursor.desktop"], "windows": ["Programs/cursor/Cursor.exe"]
+      },
+      "config": { "format": "json", "path": ".cursor/mcp.json", "restart": "Reload Cursor to activate." }
+    },
+    {
+      "id": "codex", "name": "Codex CLI", "label": "Codex", "category": "cli",
+      "strategy": "auto_file",
+      "detect": { "bin": ["codex"], "home": [".codex"] },
+      "config": { "format": "toml", "path": ".codex/config.toml", "restart": "Restart Codex CLI to activate." }
+    },
+    {
+      "id": "windsurf", "name": "Windsurf", "category": "ide",
+      "strategy": "auto_file",
+      "detect": {
+        "bin": ["windsurf"], "home": [".codeium/windsurf"], "darwin": ["Windsurf.app"],
+        "windows": ["Programs/Windsurf/Windsurf.exe"]
+      },
+      "config": { "format": "json", "path": ".codeium/windsurf/mcp_config.json", "restart": "Reload Windsurf to activate." }
+    },
+    {
+      "id": "antigravity", "name": "Antigravity", "category": "ide",
+      "strategy": "guided_harness",
+      "detect": {
+        "bin": ["antigravity"], "home": [".antigravity", ".gemini/antigravity", ".gemini/config/mcp_config.json"],
+        "darwin": ["Antigravity.app"], "windows": ["Programs/Antigravity/Antigravity.exe"]
+      },
+      "guide": {
+        "snippet": "json",
+        "where": "MCP Servers → Copy Config File Path. Merge into ~/.gemini/config/mcp_config.json and refresh."
+      }
+    },
+    {
+      "id": "cline", "name": "Cline", "category": "harness",
+      "strategy": "guided_harness",
+      "detect": {
+        "bin": ["cline"], "home": [".cline", ".vscode/extensions/saoudrizwan.claude-dev-*"],
+        "darwin": ["Cline.app"]
+      },
+      "guide": {
+        "snippet": "json",
+        "where": "Cline → MCP Servers → Configure → Configure MCP Servers. Merge the JSON and save.",
+        "instructions": "For Cline CLI, merge into ~/.cline/data/settings/cline_mcp_settings.json unless CLINE_MCP_SETTINGS_PATH overrides it."
+      }
+    },
+    {
+      "id": "opencode", "name": "OpenCode", "category": "harness",
+      "strategy": "guided_harness",
+      "detect": {
+        "bin": ["opencode"], "home": [".config/opencode", ".opencode"], "darwin": ["OpenCode.app"]
+      },
+      "guide": {
+        "snippet": "opencode",
+        "where": "Merge into ~/.config/opencode/opencode.json and restart OpenCode."
+      }
+    },
+    {
+      "id": "zed", "name": "Zed", "category": "ide",
+      "strategy": "guided_harness",
+      "detect": {
+        "bin": ["zed"], "home": [".config/zed"], "darwin": ["Zed.app"], "windows": ["Programs/Zed/Zed.exe"]
+      },
+      "guide": {
+        "snippet": "zed",
+        "where": "Command Palette → zed: open settings file. Merge the JSON and check Settings → AI → MCP Servers."
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "fixed": {
+    "file_version": "0.1.3"
+  },
+  "info": {
+    "0000": {
+      "ProductVersion": "0.1.3",
+      "CompanyName": "BrowserLeash",
+      "FileDescription": "Permission Firewall for AI in Chrome.",
+      "LegalCopyright": "Copyright (c) 2026 taicaile. MIT License.",
+      "ProductName": "BrowserLeash",
+      "Comments": "Permission Firewall for AI in Chrome"
+    }
+  }
+}
