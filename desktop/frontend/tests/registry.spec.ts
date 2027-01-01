@@ -9,6 +9,30 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await server.close(); });
 
+test('reduced motion applies the Guard layout without an intermediate frame', async ({ page }) => {
+  await page.setViewportSize({ width: 460, height: 596 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(server.resolvedUrls!.local[0]);
+  const geometry = await page.evaluate(() => {
+    const root = document.documentElement;
+    const bar = document.getElementById('app-titlebar')!;
+    // Reapply the stylesheet over the browser's default body margin, as on
+    // startup. Read layout in the same frame so short transitions cannot finish.
+    const sheets = Array.from(document.styleSheets);
+    for (const sheet of sheets) sheet.disabled = true;
+    root.dataset.platform = 'mac';
+    void document.body.offsetWidth;
+    for (const sheet of sheets) sheet.disabled = false;
+    const macHeight = bar.getBoundingClientRect().height;
+    const shellLeft = document.getElementById('app')!.getBoundingClientRect().left;
+    const documentWidth = root.scrollWidth;
+    root.dataset.platform = 'windows';
+    const nativeHeight = bar.getBoundingClientRect().height;
+    return { macHeight, nativeHeight, shellLeft, documentWidth };
+  });
+  expect(geometry).toEqual({ macHeight: 48, nativeHeight: 44, shellLeft: 0, documentWidth: 460 });
+});
+
 test('local app icons, broken images and terminal badges in both themes', async ({ page }) => {
   await page.addInitScript(() => {
     // Generate a solid test square at runtime, without embedding any app artwork.

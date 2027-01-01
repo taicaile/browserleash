@@ -1,3 +1,4 @@
+import './style.css';
 import { bridge } from './bridge';
 import {
   AI_CONNECTED_TOAST_TEXT,

@@ -171,7 +171,8 @@ body {
 
 /* When attached to an external CLI proxy, expand the right track to auto with an explicit gap so
    #cli-badge never overflows onto the centered segmented control or intercepts Rules clicks (440–560px). */
-.titlebar.has-cli-badge {
+.titlebar.has-cli-badge,
+.titlebar:has(#cli-badge:not([hidden])) {
   grid-template-columns: 72px minmax(0, 1fr) auto;
   column-gap: 6px;
 }
@@ -188,7 +189,9 @@ html[data-platform='linux'] .titlebar {
 }
 
 html[data-platform='windows'] .titlebar.has-cli-badge,
-html[data-platform='linux'] .titlebar.has-cli-badge {
+html[data-platform='windows'] .titlebar:has(#cli-badge:not([hidden])),
+html[data-platform='linux'] .titlebar.has-cli-badge,
+html[data-platform='linux'] .titlebar:has(#cli-badge:not([hidden])) {
   grid-template-columns: 0px minmax(0, 1fr) auto;
   column-gap: 8px;
 }
@@ -202,12 +205,6 @@ html[data-platform='linux'] .titlebar.has-cli-badge {
   min-width: 0;
   --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
-}
-
-/* Keep the right track as wide as the traffic-light spacer even while the
-   External badge disappears and the auto track only contains the theme button. */
-html[data-platform='mac'] .titlebar-right {
-  min-width: 72px;
 }
 
 .titlebar-cli-badge {
@@ -2454,7 +2451,9 @@ html[data-theme='dark'] .theme-icon-moon {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* A nonzero duration would animate even the initial body margin reset
+       because transition-property defaults to all. */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

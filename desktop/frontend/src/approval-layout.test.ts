@@ -833,9 +833,6 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
             const toolsCardRect = document.getElementById('tools-card').getBoundingClientRect();
             return {
               theme: document.documentElement.dataset.theme,
-              viewportWidth: window.innerWidth,
-              documentWidth: document.documentElement.scrollWidth,
-              shellLeft: document.getElementById('app').getBoundingClientRect().left,
               rowCount: rows.length,
               viewportBottom: window.innerHeight,
               scrollRectBottom: scrollRect.bottom,
@@ -850,8 +847,7 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
 
         expect(threeToolEval.result.value.theme).toBe('light');
         expect(threeToolEval.result.value.rowCount).toBe(3);
-        expect(threeToolEval.result.value.horizontalOverflow, JSON.stringify(threeToolEval.result.value)).toBe(false);
-        expect(threeToolEval.result.value.shellLeft).toBe(0);
+        expect(threeToolEval.result.value.horizontalOverflow).toBe(false);
         expect(threeToolEval.result.value.hasSimulateBtn).toBe(false);
         // ALL 3 detected tools AND the Expert disclosure summary fit strictly inside 596px with ZERO clipping!
         expect(Number(threeToolEval.result.value.thirdRowBottom)).toBeLessThanOrEqual(
