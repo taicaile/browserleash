@@ -1,12 +1,18 @@
-# BrowserLeash preview website
+# BrowserLeash website
 
-The website targets [browserleash.taicaile.com](https://browserleash.taicaile.com). The download button opens the [v0.1.3 release](https://github.com/taicaile/browserleash/releases/tag/v0.1.3). The CLI install command runs from the root of a source checkout with Go 1.26 or newer. The footer and `worker.js` track the website version separately.
+The production homepage is [browserleash.taicaile.com](https://browserleash.taicaile.com/). Its canonical and Open Graph URLs use this address. The footer and `/version.json` report the website version separately from the app release.
 
-Publishing the GitHub repository leaves the site in preview mode. Before enabling search indexing, change the HTML robots tag in `index.html`, the `X-Robots-Tag` response header and the `/robots.txt` rule in `worker.js` together. Update the expectations in `tests/browser.js` and `tests/worker.test.js`, run the checks below and verify the live responses after deploying.
+The download button links directly to the [notarized arm64 disk image](https://github.com/taicaile/browserleash/releases/download/v0.1.3/BrowserLeash-0.1.3-arm64.dmg). The [v0.1.3 release notes](https://github.com/taicaile/browserleash/releases/tag/v0.1.3) include installation instructions and checksums. The SHA-256 digest of the disk image is `47f25c39d36561be56fddcb0176d5eefd5e969d396f7e419599cd4a9f3981a75`. Run the CLI install command from the root of a source checkout with the toolchain specified in `../go.mod`.
+
+## Production configuration
+
+The `browserleash` Worker serves only the production domain. Keep `runWorkerFirst` enabled so assets, redirects and errors receive the same security headers. The only binding is `env.ASSETS`.
+
+The homepage allows indexing and link following. Responses omit `X-Robots-Tag`. The Worker serves `/robots.txt` with crawling allowed and a link to `/sitemap.xml`. The sitemap lists only the homepage. After a manual deployment, check both endpoints and the homepage headers on the production domain.
 
 ## Develop and verify
 
-Run these commands in `web/` with Node.js 22.19+ and npm.
+In a source checkout, run `node --version` and confirm version 22.19 or newer. Then run these commands in `web/`.
 
 ```sh
 npm ci
@@ -14,19 +20,15 @@ npx playwright install --with-deps chromium --only-shell
 npm run check
 ```
 
-The check runs Biome, TypeScript, the official Cloudflare build, Node tests, workerd, Chromium and a deployment dry run. The browser test writes four screenshots to `test-results/`. Set `SCREENSHOT_DIR` to change the destination. The tests use the generated Worker and static asset directory in `.cloudflare/output/v1/`. Rebuild before running individual test commands.
+The check runs linting, type checking, a production build, source and asset checks, runtime and browser tests, and a deployment dry run. The browser test writes four screenshots to `test-results/`. Set `SCREENSHOT_DIR` to change the destination. The tests use the generated Worker and static asset directory in `.cloudflare/output/v1/`. Rebuild before running individual test commands.
 
-Use `npm run dev` for local development. Vite renders the compatibility table from `../registry/tools.json` and inlines the connection diagram at build time.
+Use `npm run dev` for local development. The build inlines the connection diagram and counts tools by category and setup method from `../registry/tools.json`.
 
-## Preview safeguards
-
-Keep `runWorkerFirst` enabled so every asset, redirect and error receives the same robots and CSP headers. Each HTML file must include the robots meta directive. The Worker serves the crawler rules and site version directly. These directives discourage indexing. They do not restrict access.
-
-To validate a fresh bundle without changing Cloudflare traffic, run the following commands in `web/`.
+To validate a fresh bundle without changing production traffic, run these commands in `web/`.
 
 ```sh
 npx cf build
 npx cf deploy --prebuilt --dry-run
 ```
 
-Only `env.ASSETS` should appear. Deployment is manual and outside CI.
+Confirm that the dry run lists only `env.ASSETS`. Deployment is manual and outside CI.

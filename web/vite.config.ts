@@ -5,19 +5,15 @@ import registry from "../registry/tools.json" with { type: "json" };
 
 const categories = { cli: "CLI", ide: "IDE", desktop: "Desktop", harness: "Harness" };
 
-function toolNames(category: string, strategy: string) {
-  return (
-    registry.tools
-      .filter((tool) => tool.category === category && tool.strategy === strategy)
-      .map(({ name }) => name.replaceAll("&", "&amp;").replaceAll("<", "&lt;"))
-      .join(", ") || "—"
-  );
+function toolCount(category: string, strategy: string) {
+  return registry.tools.filter((tool) => tool.category === category && tool.strategy === strategy)
+    .length;
 }
 
-// Render the same registry as the desktop app without shipping detection paths.
+// Publish coverage by setup method without exposing individual tool names or paths.
 const rows = Object.entries(categories).map(
   ([category, label]) =>
-    `<tr><th scope="row">${label}</th><td>${toolNames(category, "auto_file")}</td><td>${toolNames(category, "guided_harness")}</td></tr>`,
+    `<tr><th scope="row">${label}</th><td>${toolCount(category, "auto_file")}</td><td>${toolCount(category, "guided_harness")}</td></tr>`,
 );
 
 export default defineConfig({

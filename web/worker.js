@@ -1,3 +1,14 @@
+const homepage = "https://browserleash.taicaile.com/";
+const robots = `User-agent: *
+Allow: /
+Sitemap: ${homepage}sitemap.xml
+`;
+const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${homepage}</loc></url>
+</urlset>
+`;
+
 const policy = [
   "default-src 'none'",
   "script-src 'self'",
@@ -22,11 +33,15 @@ async function route(request, env) {
   }
   switch (new URL(request.url).pathname) {
     case "/robots.txt":
-      return new Response("User-agent: *\nDisallow: /\n", {
-        headers: { "Content-Type": "text/plain" },
+      return new Response(robots, {
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    case "/sitemap.xml":
+      return new Response(sitemap, {
+        headers: { "Content-Type": "application/xml; charset=utf-8" },
       });
     case "/version.json":
-      return Response.json({ version: "v2027.01.1", app: "browserleash" });
+      return Response.json({ version: "v2027.01.2", app: "browserleash" });
     default:
       return env.ASSETS.fetch(request);
   }
@@ -40,7 +55,7 @@ export default {
     );
     // Asset responses (including redirects and 304s) have immutable headers.
     const headers = new Headers(response.headers);
-    headers.set("X-Robots-Tag", "noindex, nofollow");
+    headers.delete("X-Robots-Tag");
     headers.set("Content-Security-Policy", policy);
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("X-Content-Type-Options", "nosniff");
