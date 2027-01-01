@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -262,12 +263,31 @@ func TestSafeLookPathSkipsTCCProtectedDirsAndSymlinks(t *testing.T) {
 	if p, err := lookup("claude"); err == nil {
 		t.Fatalf("expected direct, case-alias, intermediate-dir-symlink, and multi-hop-symlink claude binaries to be skipped, got %q", p)
 	}
+	// Check traversal independently of executable bits, which Windows does
+	// not store. Both symlinks must be rejected before the mode check.
+	for _, path := range []string{filepath.Join(intermLink, "bin", "claude"), filepath.Join(safeBin, "claude")} {
+		if _, _, ok := resolveSafePathNoTCC(home, path, "darwin"); ok {
+			t.Fatalf("unexpected protected path: %q", path)
+		}
+	}
+	safeGemini := filepath.Join(safeBin, "gemini")
+	if _, info, ok := resolveSafePathNoTCC(home, safeGemini, "darwin"); !ok || !info.Mode().IsRegular() {
+		t.Fatalf("expected a safe regular file at %q", safeGemini)
+	}
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATHEXT", ".EXE")
+		safeGemini += ".exe"
+		if err := os.WriteFile(safeGemini, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lookup = safeLookPathForHome(home, "windows")
+	}
 	gotGemini, err := lookup("gemini")
 	if err != nil {
 		t.Fatalf("expected non-TCC gemini binary to be found, got err: %v", err)
 	}
-	if gotGemini != filepath.Join(safeBin, "gemini") {
-		t.Fatalf("gemini path = %q, want %q", gotGemini, filepath.Join(safeBin, "gemini"))
+	if gotGemini != safeGemini {
+		t.Fatalf("gemini path = %q, want %q", gotGemini, safeGemini)
 	}
 
 	// Directly assert case-insensitive macOS TCC helper.
@@ -326,7 +346,12 @@ func TestRegistryGuidedDetectionIsReadOnly(t *testing.T) {
 }
 
 func TestDarwinAppIconsIndependentOfInstallSource(t *testing.T) {
-	home := t.TempDir()
+	// Resolve the fixture root once so both paths use the same spelling
+	// when Windows supplies an 8.3 alias for the temporary directory.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{".orca", "Applications/Orca.app", "Applications/Antigravity.app", "Applications/Claude.app", "Downloads/Cursor.app"} {
 		if err := os.MkdirAll(filepath.Join(home, path), 0700); err != nil {
 			t.Fatal(err)

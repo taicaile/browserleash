@@ -2062,7 +2062,12 @@ func TestNormalQuitConcurrentRequestsAndNoManagedTools(t *testing.T) {
 func newQuitTestApp(t *testing.T) (*App, string, <-chan struct{}) {
 	t.Helper()
 	home := t.TempDir()
-	app := newAppWithDeps(controller.New(controller.Options{HomeDir: home, StateDir: t.TempDir()}), updater.NewChecker(), &fakeTrayManager{})
+	// Keep native quit deadlines independent of the host's PATH and installed tools.
+	ctrl := controller.New(controller.Options{
+		HomeDir: home, StateDir: t.TempDir(),
+		LookPathFn: func(string) (string, error) { return "", os.ErrNotExist },
+	})
+	app := newAppWithDeps(ctrl, updater.NewChecker(), &fakeTrayManager{})
 	app.ctx = context.Background()
 	app.domReadyFlag.Store(true)
 	app.attentionFn = func(context.Context) {}

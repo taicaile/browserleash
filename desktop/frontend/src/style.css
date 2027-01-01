@@ -2451,7 +2451,9 @@ html[data-theme='dark'] .theme-icon-moon {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* A nonzero duration would animate even the initial body margin reset
+       because transition-property defaults to all. */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
