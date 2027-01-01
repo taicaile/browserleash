@@ -6,6 +6,8 @@ import { runtime } from "./runtime.js";
 
 const output = process.env.SCREENSHOT_DIR || "test-results";
 const homepage = "https://browserleash.taicaile.com/";
+const cliInstall = "brew install taicaile/tap/browserleash";
+const desktopInstall = "brew install --cask taicaile/tap/browserleash";
 const repository = "https://github.com/taicaile/browserleash";
 const release = `${repository}/releases/tag/v0.1.3`;
 const download = `${repository}/releases/download/v0.1.3/BrowserLeash-0.1.3-arm64.dmg`;
@@ -13,10 +15,15 @@ const template = "add-ai-tool.yml";
 const browser = await chromium.launch();
 const mf = process.argv.includes("--live") ? null : runtime();
 
-/** @param {import('playwright').Page} page @param {string} label @param {string} expected */
-async function copy(page, label, expected) {
-  const button = page.getByRole("button", { name: label, exact: true });
-  assert.equal(await button.locator("code").textContent(), expected);
+/**
+ * @param {import('playwright').Page} page
+ * @param {string} label
+ * @param {string} expected
+ * @param {import('playwright').Page | import('playwright').Locator} [scope]
+ */
+async function copy(page, label, expected, scope = page) {
+  const button = scope.getByRole("button", { name: label, exact: true });
+  assert.equal(await button.locator("code").innerText(), expected);
   assert.ok(
     await button.evaluate((element) => {
       const { left, right } = element.getBoundingClientRect();
@@ -24,9 +31,11 @@ async function copy(page, label, expected) {
     }),
     `${label} exceeds the available width`,
   );
-  await button.click();
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await button.tap();
+  else await button.click();
   await button.getByText("Copied", { exact: true }).waitFor({ timeout: 3000 });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+  return button;
 }
 
 /** @param {import('playwright').Page} page */
@@ -178,19 +187,22 @@ async function run(width, height) {
   assert.doesNotMatch(await page.locator(".hero").innerText(), /go install|repository root/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   const setup = page.locator("#setup");
-  assert.match(await setup.innerText(), /Go 1\.26 or later/);
-  assert.match(await setup.innerText(), /go build -o browserleash \.\/cmd\/browserleash/);
+  const installs = setup.locator(".install > div");
+  const desktop = installs.filter({ has: page.getByRole("heading", { name: "Desktop app" }) });
+  const cli = installs.filter({ has: page.getByRole("heading", { name: "Command line (CLI)" }) });
+  assert.equal(await cli.getByRole("button").count(), 1);
+  const source = setup.locator(".install + .note");
+  assert.match(await source.innerText(), /Go 1\.26 or later/);
+  assert.deepEqual(await source.locator("code").allTextContents(), [
+    "go install github.com/taicaile/browserleash/cmd/browserleash@latest",
+    "go build -o browserleash ./cmd/browserleash",
+  ]);
   await page.screenshot({ path: `${output}/${device}-hero.png` });
-  const clip = await page.evaluate(() => {
-    const y = document.querySelector("#how")?.getBoundingClientRect().top ?? 0;
-    return { x: 0, y, width: innerWidth, height: document.body.scrollHeight - y };
-  });
-  await page.screenshot({
-    path: `${output}/${device}-architecture-matrix.png`,
-    fullPage: true,
-    clip,
-  });
-  await copy(page, "Copy Homebrew CLI install command", "brew install taicaile/tap/browserleash");
+  // Capture both install locations without resizing the measured viewport.
+  await setup.evaluate((section) => section.scrollIntoView());
+  await page.screenshot({ path: `${output}/${device}-setup.png` });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await copy(page, "Copy Homebrew CLI install command", cliInstall, page.locator(".hero"));
   for (const [name, result] of [
     ["Ask first", "Ask you"],
     ["Read only", "Blocked"],
@@ -202,17 +214,19 @@ async function run(width, height) {
       result,
     );
   }
-  await copy(
-    page,
-    "Copy desktop app cask install command",
-    "brew install --cask taicaile/tap/browserleash",
+  const cask = await copy(page, "Copy desktop app cask install command", desktopInstall, desktop);
+  const command = await copy(page, "Copy CLI install command", cliInstall, cli);
+  // Tab from the desktop installer and confirm Enter copies a fresh value.
+  await cask.focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await command.evaluate((button) => document.activeElement === button));
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    async (value) => (await navigator.clipboard.readText()) === value,
+    cliInstall,
   );
-  await copy(
-    page,
-    "Copy CLI source install command",
-    "go install github.com/taicaile/browserleash/cmd/browserleash@latest",
-  );
-  await copy(page, "Copy browser address", "chrome://inspect/#remote-debugging");
+  const address = await copy(page, "Copy browser address", "chrome://inspect/#remote-debugging");
   await page.getByRole("tab", { name: "CLI", exact: true }).click();
   await copy(page, "Copy startup command", "browserleash up");
   await copy(page, "Copy configuration command", "browserleash mcp-config");
@@ -224,8 +238,15 @@ async function run(width, height) {
       throw new Error("Clipboard unavailable");
     };
   });
-  await page.getByRole("button", { name: "Copy browser address" }).click();
-  await page.getByText("Select and copy the text").waitFor();
+  await command.press("Space");
+  await command.getByText("Select and copy the text", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.getSelection()?.toString()), cliInstall);
+  await address.click();
+  await address.getByText("Select and copy the text", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "browserleash mcp-config",
+  );
   await page.waitForTimeout(300);
   const metrics = await page.evaluate(() => Reflect.get(window, "metrics"));
   assert.deepEqual(errors, []);
