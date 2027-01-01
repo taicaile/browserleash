@@ -56,7 +56,7 @@ Inspect active metadata with `browserleash version` (or `--short` / `--json`).
 
 ## 2. Tag-Only Release Pipeline
 
-The initial [v0.1.3 release](https://github.com/taicaile/browserleash/releases/tag/v0.1.3) ships a separately notarized Apple silicon DMG and its checksum. The tag is excluded from automation to preserve the signed artifact. Homebrew templates apply to future multi-platform releases.
+The initial [v0.1.3 release](https://github.com/taicaile/browserleash/releases/tag/v0.1.3) includes a separately notarized Apple silicon DMG and four CLI archives for macOS and Linux on Arm64 and x86-64. The tag is excluded from automation to preserve the signed artifact. The Homebrew renderer uses the DMG filename in `SHA256SUMS.txt` to distinguish the Apple silicon cask from subsequent universal builds.
 
 Subsequent releases are automated by [`.github/workflows/release.yml`](../.github/workflows/release.yml) and are published **exclusively** from SemVer tag pushes matching `v*.*.*`.
 
@@ -127,16 +127,16 @@ Rendered deterministically by [`scripts/render-homebrew.sh`](../scripts/render-h
 
 When a **stable** tag (`vX.Y.Z` without `-`) is published and the repository secret `HOMEBREW_TAP_TOKEN` (a fine-grained PAT with `Contents: Read and write` scoped strictly to `taicaile/homebrew-tap`) is configured, the `homebrew-tap` job renders both manifests and commits them to `taicaile/homebrew-tap`. When `HOMEBREW_TAP_TOKEN` is unset, the job logs a notice and skips cleanly.
 
-Once public releases and the tap are live, users can install and upgrade via:
+Use the full package names to install and upgrade from the public tap.
 
 ```bash
 brew tap taicaile/tap
-brew install browserleash             # CLI
-brew install --cask browserleash      # macOS Desktop App
+brew install taicaile/tap/browserleash          # CLI
+brew install --cask taicaile/tap/browserleash   # macOS desktop app
 
 # Manual upgrades:
-brew upgrade browserleash
-brew upgrade --cask browserleash
+brew upgrade taicaile/tap/browserleash
+brew upgrade --cask taicaile/tap/browserleash
 ```
 
 ---
