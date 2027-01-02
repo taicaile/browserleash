@@ -43,30 +43,43 @@ type Entry struct {
 // DefaultRingCapacity is the default number of recent audit entries held in memory.
 const DefaultRingCapacity = 2048
 
-// Logger is a thread-safe metadata-only audit logger with an in-memory ring buffer
-// and optional append-only JSONL file persistence.
+// DefaultDeniedRingCapacity is the default number of recent denied (blocked) entries
+// retained in a dedicated ring buffer so high-frequency allowed chatter cannot evict them.
+const DefaultDeniedRingCapacity = 512
+
+// Logger is a thread-safe metadata-only audit logger with an in-memory ring buffer,
+// a dedicated denied-entry ring buffer, and optional append-only JSONL file persistence.
 type Logger struct {
-	mu       sync.Mutex
-	ring     []Entry
-	cap      int
-	head     int
-	size     int
-	total    int64
-	denied   int64
-	file     *os.File
-	filePath string
+	mu         sync.Mutex
+	ring       []Entry
+	cap        int
+	head       int
+	size       int
+	deniedRing []Entry
+	deniedCap  int
+	deniedHead int
+	deniedSize int
+	total      int64
+	denied     int64
+	file       *os.File
+	filePath   string
 }
 
 // NewLogger creates a new audit Logger. If filePath is non-empty, entries are also
 // appended as JSON lines to that path with 0600 file permissions.
 func NewLogger(filePath string, ringCapacity int) (*Logger, error) {
+	deniedCap := DefaultDeniedRingCapacity
 	if ringCapacity <= 0 {
 		ringCapacity = DefaultRingCapacity
+	} else {
+		deniedCap = ringCapacity
 	}
 	l := &Logger{
-		ring:     make([]Entry, ringCapacity),
-		cap:      ringCapacity,
-		filePath: filePath,
+		ring:       make([]Entry, ringCapacity),
+		cap:        ringCapacity,
+		deniedRing: make([]Entry, deniedCap),
+		deniedCap:  deniedCap,
+		filePath:   filePath,
 	}
 	if filePath != "" {
 		dir := filepath.Dir(filePath)
@@ -110,6 +123,14 @@ func (l *Logger) Record(e Entry) {
 	l.total++
 	if e.Decision == DecisionDeny {
 		l.denied++
+		if l.deniedSize < l.deniedCap {
+			idx := (l.deniedHead + l.deniedSize) % l.deniedCap
+			l.deniedRing[idx] = e
+			l.deniedSize++
+		} else {
+			l.deniedRing[l.deniedHead] = e
+			l.deniedHead = (l.deniedHead + 1) % l.deniedCap
+		}
 	}
 
 	if l.file != nil {
@@ -141,6 +162,32 @@ func (l *Logger) Tail(n int) []Entry {
 	for i := 0; i < count; i++ {
 		idx := (l.head + startOffset + i) % l.cap
 		out[i] = l.ring[idx]
+	}
+	return out
+}
+
+// TailDenied returns up to n most recent denied (blocked) entries in chronological order (oldest first).
+// Because denied entries are kept in a dedicated ring buffer, high-frequency allowed entries cannot evict them.
+// If n <= 0 or n > buffered denied size, all buffered denied entries are returned.
+func (l *Logger) TailDenied(n int) []Entry {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.deniedSize == 0 {
+		return []Entry{}
+	}
+	count := l.deniedSize
+	if n > 0 && n < count {
+		count = n
+	}
+	startOffset := l.deniedSize - count
+	out := make([]Entry, count)
+	for i := 0; i < count; i++ {
+		idx := (l.deniedHead + startOffset + i) % l.deniedCap
+		out[i] = l.deniedRing[idx]
 	}
 	return out
 }

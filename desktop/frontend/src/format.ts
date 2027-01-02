@@ -1,5 +1,6 @@
 import catalog from '../../../registry/tools.json';
 import type {
+  ActivityFilter,
   ActivityItem,
   AIToolId,
   BrowserTargetId,
@@ -2457,6 +2458,32 @@ function humanizeActivityDetail(
   if (lower === 'client_disconnected' || lower === 'ai disconnected before approval') {
     return 'AI disconnected before approval';
   }
+  if (
+    lower === 'session_revoked' ||
+    lower === 'tab session revoked' ||
+    lower.includes('session not owned by client') ||
+    lower.includes('cannot detach session not owned')
+  ) {
+    return 'Tab session revoked';
+  }
+  if (lower === 'target_origin_changed' || lower === 'page navigated to a different site') {
+    return 'Page navigated to a different site';
+  }
+  if (lower === 'target_unavailable' || lower === 'tab closed or hidden') {
+    return 'Tab closed or hidden';
+  }
+  if (lower === 'denied_after_state_change' || lower === 'guard state changed') {
+    return 'Guard state changed';
+  }
+  if (lower === 'context_canceled' || lower === 'request canceled') {
+    return 'Request canceled';
+  }
+  if (lower.includes('cannot dispose browser context') || lower === 'protected browser workspace') {
+    return 'Protected browser workspace';
+  }
+  if (lower.includes('safe_assist mode') || lower === 'blocked in auto (safe) mode') {
+    return 'Blocked in Auto (safe) mode';
+  }
   if (lower.startsWith('ai_tabs_closed') || lower === 'closed ai-opened tabs') {
     return 'Closed AI-opened tabs';
   }
@@ -2621,6 +2648,85 @@ export function collapseActivityItems(
     }
   }
   return out;
+}
+
+export function isBlockedActivityItem(item: ActivityItem | null | undefined): boolean {
+  if (!item || typeof item !== 'object') {
+    return false;
+  }
+  const kind = safeTrim(item.badge_kind).toLowerCase();
+  if (kind === 'blocked') {
+    return true;
+  }
+  if (!kind && safeTrim(item.badge).toLowerCase() === 'blocked') {
+    return true;
+  }
+  return false;
+}
+
+export interface VisibleActivityFeed {
+  items: ActivityItem[];
+  visibleBlockedCount: number;
+  retainedBlockedCount: number;
+  hasOlderBlockedOutsideAll: boolean;
+  truncatedBlockedCount: number;
+}
+
+/**
+ * Selects the activity rows to display for the active filter (`all` or `blocked`) while
+ * keeping dedicated blocked-event history accessible even when high-frequency Allowed
+ * chatter pushes older blocks past the top of the chronological `all` feed.
+ */
+export function buildVisibleActivityFeed(
+  allItems: readonly ActivityItem[] | null | undefined,
+  blockedItems: readonly ActivityItem[] | null | undefined,
+  filter: ActivityFilter,
+  blockedEventCount = 0,
+  options?: { maxAllItems?: number; maxBlockedItems?: number }
+): VisibleActivityFeed {
+  const maxAllItems = Math.max(1, Math.floor(options?.maxAllItems ?? 50));
+  const maxBlockedItems = Math.max(1, Math.floor(options?.maxBlockedItems ?? 100));
+  const safeBlockedTotal =
+    typeof blockedEventCount === 'number' && Number.isFinite(blockedEventCount)
+      ? Math.max(0, Math.floor(blockedEventCount))
+      : 0;
+
+  const allBlockedFallback = Array.isArray(allItems)
+    ? allItems.filter((item) => isBlockedActivityItem(item))
+    : [];
+  const dedicatedBlocked = Array.isArray(blockedItems)
+    ? blockedItems.filter((item) => isBlockedActivityItem(item))
+    : null;
+  const retainedBlocked =
+    dedicatedBlocked !== null && (dedicatedBlocked.length > 0 || allBlockedFallback.length === 0)
+      ? dedicatedBlocked
+      : allBlockedFallback;
+
+  const effectiveBlockedTotal = Math.max(safeBlockedTotal, retainedBlocked.length);
+
+  if (filter === 'blocked') {
+    const items = retainedBlocked.slice(0, maxBlockedItems);
+    return {
+      items,
+      visibleBlockedCount: items.length,
+      retainedBlockedCount: retainedBlocked.length,
+      hasOlderBlockedOutsideAll: false,
+      truncatedBlockedCount: Math.max(0, effectiveBlockedTotal - items.length),
+    };
+  }
+
+  const collapsed = collapseActivityItems(allItems, maxAllItems);
+  const visibleBlockedCount = collapsed.reduce(
+    (count, item) => count + (isBlockedActivityItem(item) ? 1 : 0),
+    0
+  );
+  return {
+    items: collapsed,
+    visibleBlockedCount,
+    retainedBlockedCount: retainedBlocked.length,
+    hasOlderBlockedOutsideAll: effectiveBlockedTotal > 0 && visibleBlockedCount === 0,
+    truncatedBlockedCount: 0,
+  };
 }
 
 export function formatActivityItem(item: ActivityItem, nowMs: number = Date.now()): FormattedActivity {

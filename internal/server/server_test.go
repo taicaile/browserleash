@@ -1857,3 +1857,135 @@ func TestPR27_R2_P1_JSONNewFallbackBlockedWhenFullAccessEndsOrExpires(t *testing
 		})
 	}
 }
+
+func TestControlAuditDecisionDenyAndStatusDeniedCount(t *testing.T) {
+	eng, err := policy.NewEngine(policy.Config{}, false, "")
+	if err != nil {
+		t.Fatalf("policy.NewEngine: %v", err)
+	}
+	aud, err := audit.NewLogger("", 8)
+	if err != nil {
+		t.Fatalf("audit.NewLogger: %v", err)
+	}
+	defer aud.Close()
+
+	prx, err := proxy.New(proxy.Options{
+		UpstreamWSURL: "ws://127.0.0.1:1/devtools/browser/unused",
+		Policy:        eng,
+		Audit:         aud,
+	})
+	if err != nil {
+		t.Fatalf("proxy.New: %v", err)
+	}
+	defer prx.Close()
+
+	srv, err := server.New(server.Config{
+		ListenAddr: "127.0.0.1:0",
+		Proxy:      prx,
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	if err := srv.Listen(); err != nil {
+		t.Fatalf("srv.Listen: %v", err)
+	}
+	go func() { _ = srv.Serve() }()
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	aud.Record(audit.Entry{
+		ClientID: "c-1",
+		Method:   "Target.attachToTarget",
+		Host:     "mail.google.com",
+		Decision: audit.DecisionDeny,
+		Reason:   "blocked by domain policy",
+	})
+	aud.Record(audit.Entry{
+		ClientID: "c-1",
+		Method:   "Runtime.evaluate",
+		Host:     "docs.google.com",
+		Decision: audit.DecisionDeny,
+		Reason:   "denied_by_user",
+	})
+	for i := 0; i < 20; i++ {
+		aud.Record(audit.Entry{
+			ClientID: "c-1",
+			Method:   "DOM.getDocument",
+			Host:     "docs.google.com",
+			Decision: audit.DecisionAllow,
+		})
+	}
+
+	baseURL := "http://" + srv.Addr()
+	doControlGet := func(path string) *http.Response {
+		req, err := http.NewRequest(http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			t.Fatalf("NewRequest(%s): %v", path, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+srv.ControlToken())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		return resp
+	}
+
+	// 1. /control/status exposes denied_count alongside audit_count.
+	stResp := doControlGet("/control/status")
+	defer stResp.Body.Close()
+	if stResp.StatusCode != http.StatusOK {
+		t.Fatalf("/control/status status = %d, want 200", stResp.StatusCode)
+	}
+	var stBody struct {
+		AuditCount  int64 `json:"audit_count"`
+		DeniedCount int64 `json:"denied_count"`
+	}
+	if err := json.NewDecoder(stResp.Body).Decode(&stBody); err != nil {
+		t.Fatalf("decode /control/status: %v", err)
+	}
+	if stBody.AuditCount != 22 || stBody.DeniedCount != 2 {
+		t.Fatalf("status counts = (%d, %d), want (22, 2)", stBody.AuditCount, stBody.DeniedCount)
+	}
+
+	// 2. Default /control/audit?tail=5 only sees latest allowed entries, but includes denied total.
+	allResp := doControlGet("/control/audit?tail=5")
+	defer allResp.Body.Close()
+	var allBody struct {
+		Total   int64         `json:"total"`
+		Denied  int64         `json:"denied"`
+		Entries []audit.Entry `json:"entries"`
+	}
+	if err := json.NewDecoder(allResp.Body).Decode(&allBody); err != nil {
+		t.Fatalf("decode /control/audit: %v", err)
+	}
+	if allBody.Total != 22 || allBody.Denied != 2 || len(allBody.Entries) != 5 {
+		t.Fatalf("unexpected /control/audit response: total=%d denied=%d entries=%d", allBody.Total, allBody.Denied, len(allBody.Entries))
+	}
+
+	// 3. /control/audit?tail=10&decision=deny returns the specific denied entries despite allowed flood.
+	denyResp := doControlGet("/control/audit?tail=10&decision=deny")
+	defer denyResp.Body.Close()
+	if denyResp.StatusCode != http.StatusOK {
+		t.Fatalf("/control/audit?decision=deny status = %d, want 200", denyResp.StatusCode)
+	}
+	var denyBody struct {
+		Total   int64         `json:"total"`
+		Denied  int64         `json:"denied"`
+		Entries []audit.Entry `json:"entries"`
+	}
+	if err := json.NewDecoder(denyResp.Body).Decode(&denyBody); err != nil {
+		t.Fatalf("decode /control/audit?decision=deny: %v", err)
+	}
+	if denyBody.Denied != 2 || len(denyBody.Entries) != 2 {
+		t.Fatalf("unexpected denied audit response: %+v", denyBody)
+	}
+	if denyBody.Entries[0].Host != "mail.google.com" || denyBody.Entries[1].Host != "docs.google.com" {
+		t.Fatalf("unexpected denied entries: %+v", denyBody.Entries)
+	}
+
+	// 4. Invalid decision filter fails closed with 400.
+	badResp := doControlGet("/control/audit?decision=bogus")
+	defer badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("/control/audit?decision=bogus status = %d, want 400", badResp.StatusCode)
+	}
+}

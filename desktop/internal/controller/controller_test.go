@@ -4189,3 +4189,223 @@ func TestController_UnicodeAndExpandedIPv6RevokeExactOriginAndErrorOnZeroCleared
 		t.Fatalf("expected 0 remaining grants, got %+v", finalSnap.SiteGrants)
 	}
 }
+
+func TestController_RecentBlockedActivity_SurvivesAllowedFlood_InProcessAndExternal(t *testing.T) {
+	t.Run("in_process", func(t *testing.T) {
+		httpURL, wsURL, closeUp := startFakeUpstreamCDP(t)
+		defer closeUp()
+
+		stateDir := t.TempDir()
+		ctrl := New(Options{
+			StateDir:   stateDir,
+			ListenAddr: "127.0.0.1:0",
+			DiscoverFn: func(context.Context, discovery.Options) (*discovery.Endpoint, error) {
+				return &discovery.Endpoint{
+					Browser:     "chrome",
+					HTTPBaseURL: httpURL,
+					WSURL:       wsURL,
+					Source:      "test",
+				}, nil
+			},
+			Platform: &fakePlatform{cap: platform.Capability{OS: "darwin"}},
+		})
+		ctx := context.Background()
+		if _, err := ctrl.StartProxy(ctx); err != nil {
+			t.Fatalf("StartProxy: %v", err)
+		}
+		defer ctrl.Shutdown(ctx)
+
+		ctrl.mu.Lock()
+		prx := ctrl.prx
+		ctrl.mu.Unlock()
+		if prx == nil {
+			t.Fatal("expected live proxy")
+		}
+
+		prx.Audit().Record(audit.Entry{
+			ClientID: "c-1",
+			Method:   "Target.attachToTarget",
+			Host:     "mail.google.com",
+			Decision: audit.DecisionDeny,
+			Reason:   "blocked by domain policy",
+		})
+		prx.Audit().Record(audit.Entry{
+			ClientID: "c-1",
+			Method:   "Runtime.evaluate",
+			Host:     "docs.google.com",
+			Decision: audit.DecisionDeny,
+			Reason:   "session not owned by client",
+		})
+		for i := 0; i < 60; i++ {
+			prx.Audit().Record(audit.Entry{
+				ClientID: "c-1",
+				Method:   "DOM.getDocument",
+				Host:     "docs.google.com",
+				Decision: audit.DecisionAllow,
+			})
+		}
+
+		snap := ctrl.Status(ctx)
+		if snap.BlockedEventCount != 2 {
+			t.Fatalf("BlockedEventCount = %d, want 2", snap.BlockedEventCount)
+		}
+
+		recent := ctrl.RecentActivity(ctx, 30)
+		for _, item := range recent {
+			if item.BadgeKind == "blocked" {
+				t.Fatalf("expected recent 30 items to be all allowed after flood, found %+v", item)
+			}
+		}
+
+		blocked := ctrl.RecentBlockedActivity(ctx, 50)
+		if len(blocked) != 2 {
+			t.Fatalf("len(RecentBlockedActivity) = %d, want 2", len(blocked))
+		}
+		// Newest first.
+		if blocked[0].BadgeKind != "blocked" || blocked[0].Domain != "docs.google.com" || blocked[0].Detail != "Tab session revoked" {
+			t.Fatalf("unexpected newest blocked item: %+v", blocked[0])
+		}
+		if blocked[1].BadgeKind != "blocked" || blocked[1].Domain != "mail.google.com" || blocked[1].Detail != "Protected site" {
+			t.Fatalf("unexpected older blocked item: %+v", blocked[1])
+		}
+	})
+
+	t.Run("external_cli_with_denied_filter_and_legacy_fallback", func(t *testing.T) {
+		for _, legacyMode := range []bool{false, true} {
+			name := "modern"
+			if legacyMode {
+				name = "legacy_fallback"
+			}
+			t.Run(name, func(t *testing.T) {
+				controlToken := "ext-ctrl-token-123"
+				extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Authorization") != "Bearer "+controlToken {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					switch r.URL.Path {
+					case "/control/status":
+						payload := map[string]any{
+							"version":            "0.1.3",
+							"pid":                os.Getpid(),
+							"listen_addr":        r.Host,
+							"browser":            "Chrome",
+							"upstream_connected": true,
+							"mode":               "safe_assist",
+							"blocked_domains":    []string{"mail.google.com"},
+							"audit_count":        52,
+						}
+						if !legacyMode {
+							payload["denied_count"] = 11
+						}
+						_ = json.NewEncoder(w).Encode(payload)
+					case "/control/audit":
+						if r.URL.Query().Get("decision") == "deny" {
+							if legacyMode {
+								w.WriteHeader(http.StatusBadRequest)
+								_, _ = w.Write([]byte(`{"error":"unsupported"}`))
+								return
+							}
+							_ = json.NewEncoder(w).Encode(map[string]any{
+								"total":  52,
+								"denied": 11,
+								"entries": []audit.Entry{
+									{
+										TS:       time.Now().UTC().Add(-2 * time.Minute),
+										Method:   "Target.attachToTarget",
+										Host:     "mail.google.com",
+										Decision: audit.DecisionDeny,
+										Reason:   "blocked by domain policy",
+									},
+									{
+										TS:       time.Now().UTC().Add(-1 * time.Minute),
+										Method:   "Input.dispatchMouseEvent",
+										Host:     "docs.google.com",
+										Decision: audit.DecisionDeny,
+										Reason:   "target_origin_changed",
+									},
+								},
+							})
+							return
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"total": 52,
+							"entries": []audit.Entry{
+								{
+									TS:       time.Now().UTC().Add(-30 * time.Second),
+									Method:   "Page.navigate",
+									Host:     "bank.example.com",
+									Decision: audit.DecisionDeny,
+									Reason:   "blocked by domain policy",
+								},
+								{
+									TS:       time.Now().UTC(),
+									Method:   "DOM.getDocument",
+									Host:     "docs.google.com",
+									Decision: audit.DecisionAllow,
+								},
+							},
+						})
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer extSrv.Close()
+
+				stateDir := t.TempDir()
+				addr := strings.TrimPrefix(extSrv.URL, "http://")
+				if err := server.WriteState(stateDir, server.RuntimeState{
+					PID:          os.Getpid() + 300000,
+					ListenAddr:   addr,
+					ControlToken: controlToken,
+					StartedAt:    time.Now().UTC(),
+				}); err != nil {
+					t.Fatalf("WriteState: %v", err)
+				}
+
+				ctrl := New(Options{
+					StateDir: stateDir,
+					Platform: &fakePlatform{cap: platform.Capability{OS: "darwin"}},
+				})
+				ctx := context.Background()
+				snap := ctrl.Status(ctx)
+				if !snap.ManagedByCLI {
+					t.Fatalf("expected ManagedByCLI=true, got %+v", snap)
+				}
+				if !legacyMode && snap.BlockedEventCount != 11 {
+					t.Fatalf("modern external CLI BlockedEventCount = %d, want 11", snap.BlockedEventCount)
+				}
+
+				blocked := ctrl.RecentBlockedActivity(ctx, 50)
+				if legacyMode {
+					if len(blocked) != 1 || blocked[0].Domain != "bank.example.com" {
+						t.Fatalf("legacy fallback blocked = %+v, want 1 entry for bank.example.com", blocked)
+					}
+				} else {
+					if len(blocked) != 2 || blocked[0].Detail != "Page navigated to a different site" || blocked[1].Domain != "mail.google.com" {
+						t.Fatalf("modern external blocked = %+v", blocked)
+					}
+				}
+			})
+		}
+	})
+}
+
+func TestHumanizeReason_ConcreteSessionAndPolicyReasons(t *testing.T) {
+	cases := map[string]string{
+		"session_revoked":                                    "Tab session revoked",
+		"session not owned by client":                        "Tab session revoked",
+		"cannot detach session not owned by client":          "Tab session revoked",
+		"target_origin_changed":                              "Page navigated to a different site",
+		"target_unavailable":                                 "Tab closed or hidden",
+		"denied_after_state_change":                          "Guard state changed",
+		"context_canceled":                                   "Request canceled",
+		"cannot dispose browser context not created by client": "Protected browser workspace",
+		"method Input.dispatchMouseEvent blocked in safe_assist mode (Input.*)": "Blocked in Auto (safe) mode",
+	}
+	for raw, want := range cases {
+		if got := HumanizeReason(raw); got != want {
+			t.Errorf("HumanizeReason(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

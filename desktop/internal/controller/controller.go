@@ -2611,7 +2611,7 @@ func (c *Controller) RecentActivity(ctx context.Context, limit int) []ActivityIt
 				}
 			}
 			c.mu.Lock()
-			if c.mode == ModeExternalCLI && c.stateEpoch == epoch {
+			if c.mode == ModeExternalCLI && c.stateEpoch == epoch && c.extStatus.DeniedCount == nil && denied > c.extBlockedEvents {
 				c.extBlockedEvents = denied
 			}
 			c.mu.Unlock()
@@ -2620,6 +2620,58 @@ func (c *Controller) RecentActivity(ctx context.Context, limit int) []ActivityIt
 
 	items := make([]ActivityItem, 0, len(entries))
 	// Reverse so newest activity appears at the top of the feed.
+	for i := len(entries) - 1; i >= 0; i-- {
+		items = append(items, formatAuditEntryRedacted(entries[i], controlToken, clientToken))
+	}
+	return items
+}
+
+// RecentBlockedActivity returns recent denied (blocked) metadata-only activity items in
+// reverse-chronological order (newest first), backed by the dedicated denied ring buffer so
+// high-frequency allowed chatter cannot push blocked details out of view.
+func (c *Controller) RecentBlockedActivity(ctx context.Context, limit int) []ActivityItem {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
+	}
+
+	c.mu.Lock()
+	prx := c.prx
+	srv := c.srv
+	mode := c.mode
+	extState := c.extState
+	epoch := c.stateEpoch
+	c.mu.Unlock()
+
+	var (
+		entries      []audit.Entry
+		controlToken string
+		clientToken  string
+	)
+	if prx != nil {
+		entries = prx.Audit().TailDenied(limit)
+		if srv != nil {
+			controlToken = srv.ControlToken()
+			clientToken = srv.ClientToken()
+		}
+	} else if mode == ModeExternalCLI {
+		controlToken = extState.ControlToken
+		clientToken = extState.ClientToken
+		_, deniedTotal, fetched, err := c.controlAPI.FetchBlockedAudit(ctx, extState, limit)
+		if err == nil {
+			entries = fetched
+			c.mu.Lock()
+			if c.mode == ModeExternalCLI && c.stateEpoch == epoch {
+				c.extBlockedEvents = max(0, int(deniedTotal))
+			}
+			c.mu.Unlock()
+		}
+	}
+
+	items := make([]ActivityItem, 0, len(entries))
+	// Reverse so newest blocked event appears at the top of the feed.
 	for i := len(entries) - 1; i >= 0; i-- {
 		items = append(items, formatAuditEntryRedacted(entries[i], controlToken, clientToken))
 	}
@@ -3127,7 +3179,12 @@ func (c *Controller) snapshotNonOwnedLocked() StatusSnapshot {
 			BlockedSitesEditNote: extEditNote,
 			AllowedSites:         extAllowed,
 			AllowedExceptions:       sanitizeExternalDomainList(extStatus.AllowedExceptions, extState.ControlToken, extState.ClientToken),
-			BlockedEventCount:   extBlockedEvents,
+			BlockedEventCount: func() int {
+				if extStatus.DeniedCount != nil {
+					return max(0, int(*extStatus.DeniedCount))
+				}
+				return extBlockedEvents
+			}(),
 			Locked:              extStatus.Locked,
 			LockGeneration:      extStatus.LockGeneration,
 			QuitBehavior:            quitBehavior,
@@ -3984,6 +4041,20 @@ func HumanizeReason(reason string) string {
 		return "Too many pending requests"
 	case lower == "client_disconnected":
 		return "AI disconnected before approval"
+	case lower == "session_revoked" || strings.Contains(lower, "session not owned by client") || strings.Contains(lower, "cannot detach session not owned"):
+		return "Tab session revoked"
+	case lower == "target_origin_changed":
+		return "Page navigated to a different site"
+	case lower == "target_unavailable":
+		return "Tab closed or hidden"
+	case lower == "denied_after_state_change":
+		return "Guard state changed"
+	case lower == "context_canceled":
+		return "Request canceled"
+	case strings.Contains(lower, "cannot dispose browser context"):
+		return "Protected browser workspace"
+	case strings.Contains(lower, "safe_assist mode"):
+		return "Blocked in Auto (safe) mode"
 	case lower == "mode_changed_to_look_only":
 		return "Look Only mode"
 	case lower == "full_access_enabled=until_quit":

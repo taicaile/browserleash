@@ -2266,3 +2266,16 @@ func TestRetryQuitRetainsOriginalIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestApp_GetBlockedActivity_EmptyMarshalsAsArray(t *testing.T) {
+	app := newAppWithDeps(
+		controller.New(controller.Options{StateDir: t.TempDir()}),
+		updater.NewChecker(),
+		&fakeTrayManager{},
+	)
+	items := app.GetBlockedActivity(50)
+	raw, err := json.Marshal(items)
+	if err != nil || string(raw) != "[]" {
+		t.Fatalf("GetBlockedActivity when stopped = %q (err=%v), want []", string(raw), err)
+	}
+}

@@ -149,6 +149,8 @@ export interface StatusSnapshot {
   full_access?: FullAccessState;
 }
 
+export type ActivityFilter = 'all' | 'blocked';
+
 export interface ActivityItem {
   timestamp: string;
   badge: 'Allowed' | 'Blocked' | 'Protected' | 'Still allowed' | 'Partial' | 'Saved' | string;

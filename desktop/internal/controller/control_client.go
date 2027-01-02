@@ -61,7 +61,8 @@ type ControlStatus struct {
 	AllowedDomains        []string              `json:"allowed_domains,omitempty"`
 	FullAccess            proxy.FullAccessState `json:"full_access,omitempty"`
 	AuditCount            int64                 `json:"audit_count"`
-	StartedAt         time.Time `json:"started_at"`
+	DeniedCount           *int64                `json:"denied_count,omitempty"`
+	StartedAt             time.Time             `json:"started_at"`
 }
 
 // ControlClient is a hardened loopback-only HTTP client for coexisting with an
@@ -326,11 +327,54 @@ func (c *ControlClient) FetchAudit(ctx context.Context, st server.RuntimeState, 
 	}
 	var resp struct {
 		Total   int64         `json:"total"`
+		Denied  *int64        `json:"denied,omitempty"`
 		Entries []audit.Entry `json:"entries"`
 	}
 	path := fmt.Sprintf("/control/audit?tail=%d", tail)
 	err := c.do(ctx, st, http.MethodGet, path, nil, &resp)
 	return resp.Total, resp.Entries, err
+}
+
+func (c *ControlClient) FetchBlockedAudit(ctx context.Context, st server.RuntimeState, tail int) (int64, int64, []audit.Entry, error) {
+	if tail <= 0 {
+		tail = 100
+	}
+	if tail > 500 {
+		tail = 500
+	}
+	var resp struct {
+		Total   int64         `json:"total"`
+		Denied  *int64        `json:"denied,omitempty"`
+		Entries []audit.Entry `json:"entries"`
+	}
+	path := fmt.Sprintf("/control/audit?tail=%d&decision=deny", tail)
+	err := c.do(ctx, st, http.MethodGet, path, nil, &resp)
+	if err != nil {
+		// Graceful fallback for older external CLI binaries that ignore or reject ?decision=deny.
+		total, allEntries, fallbackErr := c.FetchAudit(ctx, st, tail)
+		if fallbackErr != nil {
+			return 0, 0, nil, err
+		}
+		filtered := make([]audit.Entry, 0, len(allEntries))
+		for _, e := range allEntries {
+			if e.Decision == audit.DecisionDeny {
+				filtered = append(filtered, e)
+			}
+		}
+		return total, int64(len(filtered)), filtered, nil
+	}
+	// Defensively filter in case an older CLI ignored the unknown query param and returned all decisions.
+	filtered := make([]audit.Entry, 0, len(resp.Entries))
+	for _, e := range resp.Entries {
+		if e.Decision == audit.DecisionDeny {
+			filtered = append(filtered, e)
+		}
+	}
+	deniedCount := int64(len(filtered))
+	if resp.Denied != nil {
+		deniedCount = max(int64(0), *resp.Denied)
+	}
+	return resp.Total, deniedCount, filtered, nil
 }
 
 func (c *ControlClient) ReloadPolicy(ctx context.Context, st server.RuntimeState) error {
