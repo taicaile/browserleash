@@ -1999,6 +1999,23 @@ func ParseDomainRestrictionURL(rawURL string) CanonicalURL {
 	return parseDomainRestrictionURL(rawURL)
 }
 
+// IsExtensionOrigin reports whether rawOrigin is a browser extension origin
+// (chrome-extension://, moz-extension://, safari-web-extension://, extension://).
+// Wrapper schemes such as blob: or view-source: are NOT unwrapped so malformed
+// or nested origins fail closed.
+func IsExtensionOrigin(rawOrigin string) bool {
+	cu := ParseCanonicalURL(rawOrigin)
+	if cu.Kind != URLKindOtherScheme {
+		return false
+	}
+	switch cu.Scheme {
+	case "chrome-extension", "moz-extension", "safari-web-extension", "extension":
+		return true
+	default:
+		return false
+	}
+}
+
 // IsAlwaysBlockedInternalTarget reports whether a CDP target must ALWAYS be hidden and
 // non-attachable (even during Temporary Full Access or when deny_domains is empty):
 //   - internal browser UI / extension targets (type == "browser_ui" or "background_page")

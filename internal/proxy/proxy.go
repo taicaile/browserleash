@@ -214,18 +214,19 @@ func (c *downstreamClient) hasSessionForTargetLocked(targetID string) bool {
 }
 
 type pendingRequest struct {
-	client             *downstreamClient
-	origID             json.RawMessage
-	method             string
-	sessionID          string
-	targetID           string
-	detachSessionID    string // for Target.detachFromTarget confirmation
-	disposeContextID   string // for Target.disposeBrowserContext confirmation
-	stripSessionOnResp bool
-	orphaned           bool // client disconnected or locked while request was in flight
-	lockGen            uint64
-	upstreamGen        uint64
-	internalCh         chan Message
+	client               *downstreamClient
+	origID               json.RawMessage
+	method               string
+	sessionID            string
+	targetID             string
+	detachSessionID      string // for Target.detachFromTarget confirmation
+	disposeContextID     string // for Target.disposeBrowserContext confirmation
+	isolatedWorldFrameID string // for Page.createIsolatedWorld context registration
+	stripSessionOnResp   bool
+	orphaned             bool // client disconnected or locked while request was in flight
+	lockGen              uint64
+	upstreamGen          uint64
+	internalCh           chan Message
 }
 
 type requestSafety uint8
@@ -255,8 +256,9 @@ const (
 )
 
 type contextOriginMeta struct {
-	frameID string
-	origin  string
+	frameID  string
+	origin   string
+	uniqueID string
 }
 
 type requestOriginMeta struct {
@@ -283,12 +285,14 @@ type sessionTrackState struct {
 	frameQueue      *list.List
 	frameElem       map[string]*list.Element
 
-	// Positive allowlist for Runtime executionContextId follow-up events
-	// (strictly <= maxTrackedContextsPerSession). Evicted or denied IDs are never allowed.
-	allowedContexts map[int64]struct{}
-	contextMeta     map[int64]contextOriginMeta
-	contextQueue    *list.List
-	contextElem     map[int64]*list.Element
+	// Positive allowlist for Runtime executionContextId follow-up events and
+	// explicit execution-context commands (strictly <= maxTrackedContextsPerSession).
+	// Evicted or denied IDs are never allowed.
+	allowedContexts       map[int64]struct{}
+	allowedUniqueContexts map[string]int64
+	contextMeta           map[int64]contextOriginMeta
+	contextQueue          *list.List
+	contextElem           map[int64]*list.Element
 
 	requests            map[string]requestSafety
 	requestURLs         map[string]string
@@ -2049,6 +2053,73 @@ func (p *Proxy) handleDownstreamMessage(ctx context.Context, c *downstreamClient
 		extraURLs = append(extraURLs, explicitURLs...)
 	}
 
+	// Enforce execution-context isolation for session-scoped CDP commands BEFORE
+	// policy/approval queueing so extension isolated worlds and denied subframe contexts
+	// can never be targeted or executed (even in safe_assist or Temporary Full Access).
+	var ctxRef explicitContextRef
+	var isolatedWorldFrameID string
+	if effectiveSessionID != "" {
+		var ctxParamErr string
+		ctxRef, ctxParamErr = extractExplicitContextRef(msg.Method, msg.Params)
+		if ctxParamErr != "" {
+			p.opts.Audit.Record(audit.Entry{
+				ClientID:  c.id,
+				Method:    msg.Method,
+				TargetID:  targetID,
+				SessionID: effectiveSessionID,
+				Host:      audit.ExtractHost(currentURL),
+				Decision:  audit.DecisionDeny,
+				Reason:    ctxParamErr,
+			})
+			p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, ctxParamErr)
+			return
+		}
+		if ctxRef.hasContextID || ctxRef.hasUniqueContextID {
+			p.mu.RLock()
+			allowed, ctxReason := p.checkSessionContextAllowedLocked(effectiveSessionID, ctxRef)
+			p.mu.RUnlock()
+			if !allowed {
+				p.opts.Audit.Record(audit.Entry{
+					ClientID:  c.id,
+					Method:    msg.Method,
+					TargetID:  targetID,
+					SessionID: effectiveSessionID,
+					Host:      audit.ExtractHost(currentURL),
+					Decision:  audit.DecisionDeny,
+					Reason:    ctxReason,
+					Source:    clientAuditSource(c),
+				})
+				p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, ctxReason)
+				return
+			}
+		}
+		if strings.EqualFold(msg.Method, "Page.createIsolatedWorld") {
+			isolatedWorldFrameID = strings.TrimSpace(extractStringField(msg.Params, "frameId"))
+			if isolatedWorldFrameID != "" {
+				p.mu.RLock()
+				st := p.sessionState[effectiveSessionID]
+				frameAllowed := isConfirmedTopLevelFrame(st, sessionTargetID, isolatedWorldFrameID) ||
+					(st != nil && st.isFrameAllowed(isolatedWorldFrameID))
+				p.mu.RUnlock()
+				if !frameAllowed {
+					reason := "isolated world denied for restricted or unverified frame"
+					p.opts.Audit.Record(audit.Entry{
+						ClientID:  c.id,
+						Method:    msg.Method,
+						TargetID:  targetID,
+						SessionID: effectiveSessionID,
+						Host:      audit.ExtractHost(currentURL),
+						Decision:  audit.DecisionDeny,
+						Reason:    reason,
+						Source:    clientAuditSource(c),
+					})
+					p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, reason)
+					return
+				}
+			}
+		}
+	}
+
 	auditHost := audit.ExtractHost(destURL)
 	if auditHost == "" && len(extraURLs) > 0 {
 		auditHost = audit.ExtractHost(extraURLs[0])
@@ -2185,6 +2256,8 @@ func (p *Proxy) handleDownstreamMessage(ctx context.Context, c *downstreamClient
 					append([]string(nil), extraURLs...),
 					detachSessionID,
 					disposeContextID,
+					ctxRef,
+					isolatedWorldFrameID,
 					stripSessionOnResp,
 					auditHost,
 					lockGen,
@@ -2210,6 +2283,8 @@ func (p *Proxy) handleDownstreamMessage(ctx context.Context, c *downstreamClient
 		extraURLs,
 		detachSessionID,
 		disposeContextID,
+		ctxRef,
+		isolatedWorldFrameID,
 		stripSessionOnResp,
 		auditHost,
 		lockGen,
@@ -2234,6 +2309,8 @@ func (p *Proxy) waitForApprovalAndForward(
 	extraURLs []string,
 	detachSessionID string,
 	disposeContextID string,
+	ctxRef explicitContextRef,
+	isolatedWorldFrameID string,
 	stripSessionOnResp bool,
 	auditHost string,
 	lockGen uint64,
@@ -2514,6 +2591,8 @@ func (p *Proxy) waitForApprovalAndForward(
 		extraURLs,
 		detachSessionID,
 		disposeContextID,
+		ctxRef,
+		isolatedWorldFrameID,
 		stripSessionOnResp,
 		auditHost,
 		lockGen,
@@ -2540,6 +2619,8 @@ func (p *Proxy) forwardDownstreamMessage(
 	extraURLs []string,
 	detachSessionID string,
 	disposeContextID string,
+	ctxRef explicitContextRef,
+	isolatedWorldFrameID string,
 	stripSessionOnResp bool,
 	auditHost string,
 	lockGen uint64,
@@ -2627,16 +2708,17 @@ func (p *Proxy) forwardDownstreamMessage(
 	// Final serialized dispatch check right before pending registration + upstream write (P1 #5).
 	upID := p.nextUpID.Add(1)
 	pending := &pendingRequest{
-		client:             c,
-		origID:             msg.ID,
-		method:             msg.Method,
-		sessionID:          effectiveSessionID,
-		targetID:           targetID,
-		detachSessionID:    detachSessionID,
-		disposeContextID:   disposeContextID,
-		stripSessionOnResp: stripSessionOnResp,
-		lockGen:            lockGen,
-		upstreamGen:        upGen,
+		client:               c,
+		origID:               msg.ID,
+		method:               msg.Method,
+		sessionID:            effectiveSessionID,
+		targetID:             targetID,
+		detachSessionID:      detachSessionID,
+		disposeContextID:     disposeContextID,
+		isolatedWorldFrameID: isolatedWorldFrameID,
+		stripSessionOnResp:   stripSessionOnResp,
+		lockGen:              lockGen,
+		upstreamGen:          upGen,
 	}
 
 	outMsg := Message{
@@ -2676,6 +2758,48 @@ func (p *Proxy) forwardDownstreamMessage(
 			p.upstreamWriteMu.Unlock()
 			p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, "session revoked")
 			return
+		}
+		if ctxRef.hasContextID || ctxRef.hasUniqueContextID {
+			if ok, ctxReason := p.checkSessionContextAllowedLocked(effectiveSessionID, ctxRef); !ok {
+				p.mu.Unlock()
+				p.upstreamWriteMu.Unlock()
+				p.opts.Audit.Record(audit.Entry{
+					ClientID:   c.id,
+					Method:     msg.Method,
+					TargetID:   targetID,
+					SessionID:  effectiveSessionID,
+					Host:       auditHost,
+					Decision:   audit.DecisionDeny,
+					Reason:     ctxReason,
+					ApprovalID: approvalID,
+					Event:      "denied",
+					Source:     clientAuditSource(c),
+				})
+				p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, ctxReason)
+				return
+			}
+		}
+		if isolatedWorldFrameID != "" && strings.EqualFold(msg.Method, "Page.createIsolatedWorld") {
+			st := p.sessionState[effectiveSessionID]
+			if !isConfirmedTopLevelFrame(st, sessionTargetID, isolatedWorldFrameID) && (st == nil || !st.isFrameAllowed(isolatedWorldFrameID)) {
+				reason := "isolated world denied for restricted or unverified frame"
+				p.mu.Unlock()
+				p.upstreamWriteMu.Unlock()
+				p.opts.Audit.Record(audit.Entry{
+					ClientID:   c.id,
+					Method:     msg.Method,
+					TargetID:   targetID,
+					SessionID:  effectiveSessionID,
+					Host:       auditHost,
+					Decision:   audit.DecisionDeny,
+					Reason:     reason,
+					ApprovalID: approvalID,
+					Event:      "denied",
+					Source:     clientAuditSource(c),
+				})
+				p.sendError(c, msg.ID, respSessionID(effectiveSessionID, stripSessionOnResp), ErrCodePolicyBlocked, reason)
+				return
+			}
 		}
 	}
 	// Final serialized TOCTOU check under p.mu right before writing to upstream Chrome.
@@ -3572,6 +3696,41 @@ func (p *Proxy) handleDownstreamResponse(req *pendingRequest, resp Message, gen 
 				return
 			}
 			resp.Result = filtered
+		case "Page.createIsolatedWorld":
+			if req.sessionID != "" {
+				var iwRes struct {
+					ExecutionContextID int64 `json:"executionContextId"`
+				}
+				if err := json.Unmarshal(resp.Result, &iwRes); err != nil || iwRes.ExecutionContextID <= 0 {
+					p.sendError(c, req.origID, respSessionID(req.sessionID, req.stripSessionOnResp), ErrCodePolicyBlocked, "failed to validate isolated world context")
+					return
+				}
+				p.mu.Lock()
+				owner := p.sessionOwners[req.sessionID]
+				if owner == c && !p.locked && p.lockGen == req.lockGen && p.upstreamGen == gen {
+					st := p.getOrCreateSessionStateLocked(req.sessionID)
+					fid := req.isolatedWorldFrameID
+					if fid != "" && !isConfirmedTopLevelFrame(st, req.targetID, fid) && !st.isFrameAllowed(fid) {
+						p.mu.Unlock()
+						p.sendError(c, req.origID, respSessionID(req.sessionID, req.stripSessionOnResp), ErrCodePolicyBlocked, publicPolicyDeniedReason)
+						return
+					}
+					effOrigin := ""
+					if fid != "" && !isConfirmedTopLevelFrame(st, req.targetID, fid) {
+						effOrigin = st.frameOrigin[fid]
+					}
+					if effOrigin == "" {
+						effOrigin = st.mainFrameOrigin
+						if effOrigin == "" && req.targetID != "" {
+							if ti, ok := p.targets[req.targetID]; ok {
+								effOrigin = canonicalOriginKey(ti.URL)
+							}
+						}
+					}
+					st.allowContext(iwRes.ExecutionContextID, "", fid, effOrigin)
+				}
+				p.mu.Unlock()
+			}
 		}
 	}
 
@@ -4343,8 +4502,9 @@ func newSessionTrackState() *sessionTrackState {
 		pendingAttach:       make(map[string]json.RawMessage),
 		frameQueue:          list.New(),
 		frameElem:           make(map[string]*list.Element),
-		allowedContexts:     make(map[int64]struct{}),
-		contextMeta:         make(map[int64]contextOriginMeta),
+		allowedContexts:       make(map[int64]struct{}),
+		allowedUniqueContexts: make(map[string]int64),
+		contextMeta:           make(map[int64]contextOriginMeta),
 		contextQueue:        list.New(),
 		contextElem:         make(map[int64]*list.Element),
 		requests:            make(map[string]requestSafety),
@@ -4745,15 +4905,26 @@ done:
 	return released
 }
 
-// allowContext adds ctxID to the positive allowlist with a strict FIFO cap of
-// maxTrackedContextsPerSession and at most one queue entry per live ID.
+// allowContext adds ctxID (and optional uniqueID) to the positive allowlist with a strict
+// FIFO cap of maxTrackedContextsPerSession and at most one queue entry per live ID.
 // Denied or evicted context IDs are never in allowedContexts.
-func (st *sessionTrackState) allowContext(ctxID int64, frameID, origin string) {
+func (st *sessionTrackState) allowContext(ctxID int64, uniqueID, frameID, origin string) {
 	if ctxID <= 0 {
 		return
 	}
+	uniqueID = strings.TrimSpace(uniqueID)
 	if _, exists := st.allowedContexts[ctxID]; exists {
-		st.contextMeta[ctxID] = contextOriginMeta{frameID: frameID, origin: origin}
+		prev := st.contextMeta[ctxID]
+		effUniqueID := uniqueID
+		if effUniqueID == "" {
+			effUniqueID = prev.uniqueID
+		} else if prev.uniqueID != "" && prev.uniqueID != effUniqueID && st.allowedUniqueContexts[prev.uniqueID] == ctxID {
+			delete(st.allowedUniqueContexts, prev.uniqueID)
+		}
+		st.contextMeta[ctxID] = contextOriginMeta{frameID: frameID, origin: origin, uniqueID: effUniqueID}
+		if effUniqueID != "" {
+			st.allowedUniqueContexts[effUniqueID] = ctxID
+		}
 		return
 	}
 	for st.contextQueue.Len() >= maxTrackedContextsPerSession {
@@ -4765,12 +4936,18 @@ func (st *sessionTrackState) allowContext(ctxID int64, frameID, origin string) {
 		st.contextQueue.Remove(front)
 		delete(st.contextElem, oldest)
 		delete(st.allowedContexts, oldest)
+		if oldMeta, ok := st.contextMeta[oldest]; ok && oldMeta.uniqueID != "" && st.allowedUniqueContexts[oldMeta.uniqueID] == oldest {
+			delete(st.allowedUniqueContexts, oldMeta.uniqueID)
+		}
 		delete(st.contextMeta, oldest)
 	}
 	elem := st.contextQueue.PushBack(ctxID)
 	st.contextElem[ctxID] = elem
 	st.allowedContexts[ctxID] = struct{}{}
-	st.contextMeta[ctxID] = contextOriginMeta{frameID: frameID, origin: origin}
+	st.contextMeta[ctxID] = contextOriginMeta{frameID: frameID, origin: origin, uniqueID: uniqueID}
+	if uniqueID != "" {
+		st.allowedUniqueContexts[uniqueID] = ctxID
+	}
 }
 
 func (st *sessionTrackState) removeAllowedContext(ctxID int64) bool {
@@ -4781,6 +4958,9 @@ func (st *sessionTrackState) removeAllowedContext(ctxID int64) bool {
 	if elem, ok := st.contextElem[ctxID]; ok {
 		st.contextQueue.Remove(elem)
 		delete(st.contextElem, ctxID)
+	}
+	if oldMeta, ok := st.contextMeta[ctxID]; ok && oldMeta.uniqueID != "" && st.allowedUniqueContexts[oldMeta.uniqueID] == ctxID {
+		delete(st.allowedUniqueContexts, oldMeta.uniqueID)
 	}
 	delete(st.allowedContexts, ctxID)
 	delete(st.contextMeta, ctxID)
@@ -4797,9 +4977,52 @@ func (st *sessionTrackState) isContextAllowed(ctxID int64) bool {
 
 func (st *sessionTrackState) clearContexts() {
 	st.allowedContexts = make(map[int64]struct{})
+	st.allowedUniqueContexts = make(map[string]int64)
 	st.contextMeta = make(map[int64]contextOriginMeta)
 	st.contextQueue.Init()
 	st.contextElem = make(map[int64]*list.Element)
+}
+
+func (p *Proxy) checkSessionContextAllowedLocked(sessionID string, ref explicitContextRef) (bool, string) {
+	if !ref.hasContextID && !ref.hasUniqueContextID {
+		return true, ""
+	}
+	st := p.sessionState[sessionID]
+	if st == nil {
+		return false, "execution context denied by policy"
+	}
+	if ref.hasContextID && !st.isContextAllowed(ref.contextID) {
+		return false, "execution context denied by policy"
+	}
+	if ref.hasUniqueContextID {
+		mappedID, ok := st.allowedUniqueContexts[ref.uniqueContextID]
+		if !ok || !st.isContextAllowed(mappedID) {
+			return false, "execution context denied by policy"
+		}
+		if ref.hasContextID && mappedID != ref.contextID {
+			return false, "execution context mismatch denied by policy"
+		}
+	}
+	return true, ""
+}
+
+// isIsolatedExtensionContext reports whether a Runtime.executionContextCreated payload
+// represents a browser extension's isolated content-script world injected into a host frame
+// rather than an extension document's default main world.
+// Fail-closed: returns false unless origin is a browser extension scheme AND auxData
+// explicitly marks a non-default / isolated world (never "default" or "worker").
+func isIsolatedExtensionContext(origin string, isDefault *bool, auxType string) bool {
+	if !policy.IsExtensionOrigin(origin) {
+		return false
+	}
+	if isDefault != nil && *isDefault {
+		return false
+	}
+	trimmedType := strings.TrimSpace(auxType)
+	if trimmedType != "" && !strings.EqualFold(trimmedType, "isolated") {
+		return false
+	}
+	return (isDefault != nil && !*isDefault) || strings.EqualFold(trimmedType, "isolated")
 }
 
 // setMainFrame records the session's root (top-level) frame separately from child
@@ -5729,10 +5952,13 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 			return eventInspection{suppress: true, reason: "missing context in Runtime.executionContextCreated"}
 		}
 		var ctxObj struct {
-			ID      int64  `json:"id"`
-			Origin  string `json:"origin"`
-			AuxData struct {
-				FrameID string `json:"frameId"`
+			ID       int64  `json:"id"`
+			Origin   string `json:"origin"`
+			UniqueID string `json:"uniqueId"`
+			AuxData  struct {
+				FrameID   string `json:"frameId"`
+				IsDefault *bool  `json:"isDefault"`
+				Type      string `json:"type"`
 			} `json:"auxData"`
 		}
 		if err := json.Unmarshal(trimmedCtx, &ctxObj); err != nil || ctxObj.ID <= 0 {
@@ -5740,6 +5966,7 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 		}
 		ctxID := ctxObj.ID
 		origin := ctxObj.Origin
+		uniqueID := strings.TrimSpace(ctxObj.UniqueID)
 		frameID := ctxObj.AuxData.FrameID
 
 		if !p.isOriginAllowed(origin) {
@@ -5750,6 +5977,16 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 				return eventInspection{suppress: true, reason: "session no longer active"}
 			}
 			st.removeAllowedContext(ctxID)
+			if uniqueID != "" {
+				delete(st.allowedUniqueContexts, uniqueID)
+			}
+			if isIsolatedExtensionContext(origin, ctxObj.AuxData.IsDefault, ctxObj.AuxData.Type) {
+				// Extension content scripts run in isolated worlds attached to an allowed
+				// page or subframe's frameId. Keep them strictly suppressed and excluded from
+				// allowedContexts without revoking the host page or detaching the host frame.
+				p.mu.Unlock()
+				return eventInspection{suppress: true, reason: "isolated extension execution context suppressed"}
+			}
 			topLevel := isConfirmedTopLevelFrame(st, targetID, frameID)
 			var postEvents []Message
 			if !topLevel && frameID != "" {
@@ -5769,7 +6006,7 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 			return eventInspection{suppress: true, reason: "session no longer active"}
 		}
 		if frameID == "" {
-			st.allowContext(ctxID, "", origin)
+			st.allowContext(ctxID, uniqueID, "", origin)
 			p.mu.Unlock()
 			return eventInspection{}
 		}
@@ -5779,7 +6016,7 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 			return eventInspection{suppress: true, reason: "denied frame execution context"}
 		}
 		if isConfirmedTopLevelFrame(st, targetID, frameID) {
-			st.allowContext(ctxID, frameID, origin)
+			st.allowContext(ctxID, uniqueID, frameID, origin)
 			p.mu.Unlock()
 			return eventInspection{}
 		}
@@ -5811,7 +6048,7 @@ func (p *Proxy) inspectSessionEvent(guard sessionEventGuard, method string, para
 		if effOrigin == "" {
 			effOrigin = st.frameOrigin[frameID]
 		}
-		st.allowContext(ctxID, frameID, effOrigin)
+		st.allowContext(ctxID, uniqueID, frameID, effOrigin)
 		p.mu.Unlock()
 		return eventInspection{}
 

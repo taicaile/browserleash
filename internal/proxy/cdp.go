@@ -177,6 +177,66 @@ func injectJSONField(raw json.RawMessage, key string, val any) (json.RawMessage,
 	return out, nil
 }
 
+// explicitContextRef holds any explicit execution context identifier referenced
+// by a session-scoped CDP command (e.g. Runtime.evaluate, Runtime.callFunctionOn,
+// Runtime.compileScript, Runtime.runScript, DOM.resolveNode).
+type explicitContextRef struct {
+	hasContextID       bool
+	contextID          int64
+	hasUniqueContextID bool
+	uniqueContextID    string
+}
+
+// extractExplicitContextRef extracts explicit execution context identifiers from a
+// session-scoped CDP request. Returns a non-empty error reason if any execution-context
+// parameter is malformed, non-positive, empty, duplicated, or ambiguous (fail-closed).
+func extractExplicitContextRef(method string, params json.RawMessage) (explicitContextRef, string) {
+	trimmed := bytes.TrimSpace(params)
+	if len(trimmed) == 0 {
+		return explicitContextRef{}, ""
+	}
+	kvs, err := parseStrictJSONObject(trimmed)
+	if err != nil {
+		return explicitContextRef{}, "invalid execution context params"
+	}
+	isRuntimeMethod := strings.HasPrefix(strings.ToLower(strings.TrimSpace(method)), "runtime.")
+	var ref explicitContextRef
+	for _, kv := range kvs {
+		lk := strings.ToLower(strings.TrimSpace(kv.Key))
+		switch {
+		case lk == "executioncontextid" || (isRuntimeMethod && lk == "contextid"):
+			if ref.hasContextID {
+				return explicitContextRef{}, "ambiguous execution context id params"
+			}
+			valTrimmed := bytes.TrimSpace(kv.Value)
+			if len(valTrimmed) == 0 || bytes.Equal(valTrimmed, []byte("null")) {
+				return explicitContextRef{}, "invalid execution context id"
+			}
+			var id int64
+			if err := json.Unmarshal(valTrimmed, &id); err != nil || id <= 0 {
+				return explicitContextRef{}, "invalid execution context id"
+			}
+			ref.hasContextID = true
+			ref.contextID = id
+		case lk == "uniquecontextid":
+			if ref.hasUniqueContextID {
+				return explicitContextRef{}, "duplicate uniqueContextId param"
+			}
+			valTrimmed := bytes.TrimSpace(kv.Value)
+			if len(valTrimmed) == 0 || bytes.Equal(valTrimmed, []byte("null")) {
+				return explicitContextRef{}, "invalid uniqueContextId"
+			}
+			var uid string
+			if err := json.Unmarshal(valTrimmed, &uid); err != nil || strings.TrimSpace(uid) == "" {
+				return explicitContextRef{}, "invalid uniqueContextId"
+			}
+			ref.hasUniqueContextID = true
+			ref.uniqueContextID = strings.TrimSpace(uid)
+		}
+	}
+	return ref, ""
+}
+
 // extractExplicitPolicyURLs extracts ALL explicit origin, URL, domain, and storageKey arguments
 // from cookie, storage, browser permission, and emulation CDP commands so Policy.CheckMethod
 // validates every targeted origin against domain rules BEFORE approval or execution.
@@ -521,6 +581,9 @@ var caseSensitiveUniqueKeys = map[string]struct{}{
 	"redirectresponse":    {},
 	"statuscode":          {},
 	"requestid":           {},
+	"contextid":           {},
+	"executioncontextid":  {},
+	"uniquecontextid":     {},
 }
 
 var redirectHeaderNames = map[string]struct{}{
