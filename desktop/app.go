@@ -975,6 +975,10 @@ func (a *App) GetRecentActivity(limit int) []controller.ActivityItem {
 	return a.ctrl.RecentActivity(a.activeContext(), limit)
 }
 
+func (a *App) GetBlockedActivity(limit int) []controller.ActivityItem {
+	return a.ctrl.RecentBlockedActivity(a.activeContext(), limit)
+}
+
 func (a *App) GetMCPConfig() controller.MCPConfigSnippet {
 	return a.ctrl.GetMCPConfig()
 }

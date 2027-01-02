@@ -13,8 +13,8 @@ import {
   buildGuidedSetup,
   type DetectedToolRowView,
   buildExportedRulesText,
+  buildVisibleActivityFeed,
   parseRulesImport,
-  collapseActivityItems,
   countConfiguredAITools,
   createApprovalActionGuard,
   createSetupPromptHandshakeTracker,
@@ -52,6 +52,7 @@ import {
 } from './format';
 import { createThemeController, type ThemeMode } from './theme';
 import type {
+  ActivityFilter,
   ActivityItem,
   AIToolId,
   ApprovalDecision,
@@ -166,8 +167,15 @@ const expertSnippetPreview = mustGet<HTMLPreElement>('expert-snippet-preview');
 const expertSnippetCode = mustGet<HTMLElement>('expert-snippet-code');
 
 // Activity Tab
-const activitySummaryPill = mustGet<HTMLSpanElement>('activity-summary-pill');
+const activitySummaryPill = mustGet<HTMLButtonElement>('activity-summary-pill');
+const activityFilterBar = mustGet<HTMLDivElement>('activity-filter-bar');
+const activityFilterAllBtn = mustGet<HTMLButtonElement>('activity-filter-all');
+const activityFilterBlockedBtn = mustGet<HTMLButtonElement>('activity-filter-blocked');
+const activityFilterBlockedCount = mustGet<HTMLSpanElement>('activity-filter-blocked-count');
 const shieldTestBanner = mustGet<HTMLDivElement>('shield-test-banner');
+const activityBlockedCallout = mustGet<HTMLDivElement>('activity-blocked-callout');
+const activityBlockedCalloutText = mustGet<HTMLSpanElement>('activity-blocked-callout-text');
+const activityBlockedCalloutBtn = mustGet<HTMLButtonElement>('activity-blocked-callout-btn');
 const activityList = mustGet<HTMLDivElement>('activity-list');
 const activityLiveDot = mustGet<HTMLSpanElement>('activity-live-dot');
 const activityLiveText = mustGet<HTMLSpanElement>('activity-live-text');
@@ -261,6 +269,9 @@ const toastEl = mustGet<HTMLDivElement>('toast');
 let activeTab: SchemeATabId = 'guard';
 let currentStatus: StatusSnapshot | null = null;
 let currentActivity: ActivityItem[] = [];
+let currentBlockedActivity: ActivityItem[] | null = null;
+let activityFilter: ActivityFilter = 'all';
+let activityFetchSeq = 0;
 let currentToolStatuses: ToolStatusesSnapshot | null = null;
 let toolStatusSeq = 0;
 let toolStatusInFlightCount = 0;
@@ -1178,8 +1189,14 @@ function renderActivityTab(): void {
         ).resolvedBrowserName || 'browser';
     const waitingLabel = `Waiting for ${activeTargetLabel}`;
 
-    activitySummaryPill.className = 'pill pill-gray';
+    activitySummaryPill.className = 'pill pill-gray activity-summary-btn';
     activitySummaryPill.textContent = waitingLabel;
+    activitySummaryPill.disabled = true;
+    activitySummaryPill.removeAttribute('aria-pressed');
+    activitySummaryPill.removeAttribute('aria-label');
+    activitySummaryPill.removeAttribute('title');
+    activityFilterBar.hidden = true;
+    activityBlockedCallout.hidden = true;
     activityLiveDot.className = 'live-dot dot-idle';
     activityLiveText.textContent = waitingLabel;
     activityList.textContent = '';
@@ -1188,12 +1205,51 @@ function renderActivityTab(): void {
   }
 
   const blockedCount = snap?.blocked_event_count ?? 0;
+  const hasBlocked = blockedCount > 0 || (currentBlockedActivity?.length ?? 0) > 0;
+  if (!hasBlocked && activityFilter === 'blocked') {
+    activityFilter = 'all';
+  }
+
   if (blockedCount > 0) {
-    activitySummaryPill.className = 'pill pill-red';
+    const showingBlockedOnly = activityFilter === 'blocked';
+    activitySummaryPill.className = `pill pill-red activity-summary-btn is-interactive${showingBlockedOnly ? ' is-active' : ''}`;
     activitySummaryPill.textContent = `${blockedCount} blocked`;
+    activitySummaryPill.disabled = false;
+    activitySummaryPill.setAttribute('aria-pressed', String(showingBlockedOnly));
+    activitySummaryPill.setAttribute(
+      'aria-label',
+      showingBlockedOnly
+        ? `${blockedCount} blocked. Showing blocked events only. Activate to show all activity`
+        : `${blockedCount} blocked. Activate to show blocked events only`
+    );
+    activitySummaryPill.title = showingBlockedOnly
+      ? 'Showing blocked events only (click to show all)'
+      : 'Click to filter to blocked events';
   } else {
-    activitySummaryPill.className = 'pill pill-green';
+    activitySummaryPill.className = 'pill pill-green activity-summary-btn';
     activitySummaryPill.textContent = 'All clear';
+    activitySummaryPill.disabled = true;
+    activitySummaryPill.removeAttribute('aria-pressed');
+    activitySummaryPill.removeAttribute('aria-label');
+    activitySummaryPill.removeAttribute('title');
+  }
+
+  const showFilterBar = currentActivity.length > 0 || hasBlocked;
+  activityFilterBar.hidden = !showFilterBar;
+  if (showFilterBar) {
+    const isAll = activityFilter === 'all';
+    activityFilterAllBtn.classList.toggle('is-active', isAll);
+    activityFilterAllBtn.setAttribute('aria-pressed', String(isAll));
+    activityFilterBlockedBtn.classList.toggle('is-active', !isAll);
+    activityFilterBlockedBtn.setAttribute('aria-pressed', String(!isAll));
+    const displayBlockedCount = Math.max(blockedCount, currentBlockedActivity?.length ?? 0);
+    if (displayBlockedCount > 0) {
+      activityFilterBlockedCount.textContent =
+        displayBlockedCount > 999 ? '999+' : String(displayBlockedCount);
+      activityFilterBlockedCount.hidden = false;
+    } else {
+      activityFilterBlockedCount.hidden = true;
+    }
   }
 
   const isFullAccess = Boolean(snap?.full_access?.active);
@@ -1208,17 +1264,57 @@ function renderActivityTab(): void {
         ? 'Pending AI approval'
         : 'Live activity';
 
-  const collapsed = collapseActivityItems(currentActivity);
+  const feed = buildVisibleActivityFeed(
+    currentActivity,
+    currentBlockedActivity,
+    activityFilter,
+    blockedCount
+  );
+
+  if (feed.hasOlderBlockedOutsideAll) {
+    const effectiveBlocked = Math.max(blockedCount, feed.retainedBlockedCount);
+    activityBlockedCalloutText.textContent =
+      effectiveBlocked === 1
+        ? '1 blocked event occurred earlier'
+        : `${effectiveBlocked} blocked events occurred earlier`;
+    activityBlockedCallout.hidden = false;
+  } else {
+    activityBlockedCallout.hidden = true;
+  }
+
   activityList.textContent = '';
-  if (collapsed.length === 0) {
+  if (feed.items.length === 0) {
+    if (activityFilter === 'blocked') {
+      const box = document.createElement('div');
+      box.className = 'empty-state-box activity-empty-card';
+      const titleEl = document.createElement('p');
+      titleEl.className = 'empty-state-title';
+      titleEl.textContent = blockedCount > 0 ? 'Loading blocked events…' : 'No blocked events yet';
+      const textEl = document.createElement('p');
+      textEl.className = 'empty-state-text';
+      textEl.textContent =
+        blockedCount > 0
+          ? 'Fetching details for blocked activity.'
+          : 'Blocked private sites and risky AI actions will appear here.';
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'btn btn-sm';
+      backBtn.textContent = 'Show all activity';
+      backBtn.addEventListener('click', () => {
+        setActivityFilter('all');
+      });
+      box.append(titleEl, textEl, backBtn);
+      activityList.appendChild(box);
+      return;
+    }
     renderShieldTestEmptyState(snap, resolveConnectedBrowserLabel(snap));
     return;
   }
 
-  for (const rawItem of collapsed) {
+  for (const rawItem of feed.items) {
     const fmt = formatActivityItem(rawItem);
     const row = document.createElement('div');
-    row.className = 'log-item';
+    row.className = fmt.tone === 'blocked' ? 'log-item is-blocked' : 'log-item';
     if (fmt.isSelfTest) {
       row.dataset.selfTest = 'true';
     }
@@ -1283,9 +1379,33 @@ function renderActivityTab(): void {
     const timeEl = document.createElement('span');
     timeEl.className = 'log-time tabular';
     timeEl.textContent = fmt.relativeTime;
+    if (rawItem.timestamp) {
+      const parsed = Date.parse(rawItem.timestamp);
+      if (!Number.isNaN(parsed)) {
+        timeEl.title = new Date(parsed).toLocaleTimeString();
+      }
+    }
 
     row.append(body, timeEl);
     activityList.appendChild(row);
+  }
+
+  if (activityFilter === 'blocked' && feed.truncatedBlockedCount > 0) {
+    const note = document.createElement('p');
+    note.className = 'activity-truncated-note';
+    note.textContent = `Showing latest ${feed.items.length} of ${Math.max(blockedCount, feed.items.length)} blocked events.`;
+    activityList.appendChild(note);
+  }
+}
+
+function setActivityFilter(next: ActivityFilter): void {
+  if (activityFilter === next) {
+    return;
+  }
+  activityFilter = next;
+  renderActivityTab();
+  if (next === 'blocked') {
+    void refreshActivity();
   }
 }
 
@@ -1720,6 +1840,10 @@ function syncSessionHandshakeAndSelfTest(prev: StatusSnapshot | null, next: Stat
   if (res.clearSelfTestState) {
     shieldTestError = '';
     lastShieldTestBanner = null;
+    activityFilter = 'all';
+    currentActivity = [];
+    currentBlockedActivity = null;
+    activityFetchSeq += 1;
   }
   if (res.dismissConfirmationToast) {
     dismissToastIfShowing(AI_CONNECTED_TOAST_TEXT);
@@ -1786,12 +1910,22 @@ function applyStatusRpc(snap: StatusSnapshot, reqEpoch: number): boolean {
 }
 
 async function refreshActivity(): Promise<void> {
+  const reqSeq = ++activityFetchSeq;
   try {
-    const items = await bridge.getRecentActivity(30);
+    const [items, blockedItems] = await Promise.all([
+      bridge.getRecentActivity(100),
+      bridge.getBlockedActivity(100).catch(() => null),
+    ]);
+    if (reqSeq !== activityFetchSeq) {
+      return;
+    }
     if (Array.isArray(items)) {
       currentActivity = items;
-      renderActivityTab();
     }
+    if (blockedItems === null || Array.isArray(blockedItems)) {
+      currentBlockedActivity = blockedItems;
+    }
+    renderActivityTab();
   } catch {
     // Keep existing feed on transient error.
   }
@@ -2777,6 +2911,25 @@ function wireEvents(): void {
       }
     });
   }
+
+  activitySummaryPill.addEventListener('click', () => {
+    if (activitySummaryPill.disabled) {
+      return;
+    }
+    setActivityFilter(activityFilter === 'blocked' ? 'all' : 'blocked');
+  });
+
+  activityFilterAllBtn.addEventListener('click', () => {
+    setActivityFilter('all');
+  });
+
+  activityFilterBlockedBtn.addEventListener('click', () => {
+    setActivityFilter('blocked');
+  });
+
+  activityBlockedCalloutBtn.addEventListener('click', () => {
+    setActivityFilter('blocked');
+  });
 
   heroCopyDebugUrlBtn.addEventListener('click', async () => {
     const myTargetSeq = targetSelectionSeq;

@@ -550,6 +550,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 			AllowedDomains        []string                  `json:"allowed_domains,omitempty"`
 			FullAccess            proxy.FullAccessState     `json:"full_access"`
 			AuditCount            int64                     `json:"audit_count"`
+			DeniedCount           int64                     `json:"denied_count"`
 			StartedAt             time.Time               `json:"started_at"`
 		}{
 			Version:                 version.Version,
@@ -588,6 +589,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 			AllowedExceptions:       ps.AllowedExceptions,
 			FullAccess:              ps.FullAccess,
 			AuditCount:              s.cfg.Proxy.Audit().TotalCount(),
+			DeniedCount:             s.cfg.Proxy.Audit().DeniedCount(),
 			StartedAt:               ps.StartedAt,
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -870,12 +872,23 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 				tail = n
 			}
 		}
-		entries := s.cfg.Proxy.Audit().Tail(tail)
+		decisionFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("decision")))
+		var entries []audit.Entry
+		switch decisionFilter {
+		case "", "all":
+			entries = s.cfg.Proxy.Audit().Tail(tail)
+		case "deny", "blocked":
+			entries = s.cfg.Proxy.Audit().TailDenied(tail)
+		default:
+			writeJSONError(w, http.StatusBadRequest, `decision must be "all" or "deny"`)
+			return
+		}
 		if entries == nil {
 			entries = []audit.Entry{}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"total":   s.cfg.Proxy.Audit().TotalCount(),
+			"denied":  s.cfg.Proxy.Audit().DeniedCount(),
 			"entries": entries,
 		})
 

@@ -62,6 +62,7 @@ interface WailsAppBindings {
   CopyText?(text: string): Promise<void>;
   SaveExportedRulesFile?(content: string, format: 'yaml' | 'text' | 'json'): Promise<string>;
   GetRecentActivity(limit: number): Promise<ActivityItem[]>;
+  GetBlockedActivity?(limit: number): Promise<ActivityItem[]>;
   CopyBrowserSetupURL(): Promise<string>;
   CopyVerifyPrompt?(): Promise<string>;
   CopyProxyURL?(): Promise<string>;
@@ -349,6 +350,13 @@ export const bridge = {
     return Promise.reject(new Error('Native save dialog is unavailable in this runtime.'));
   },
   getRecentActivity: (limit = 25) => getApp().GetRecentActivity(limit),
+  getBlockedActivity: (limit = 100): Promise<ActivityItem[] | null> => {
+    const app = getApp();
+    if (typeof app.GetBlockedActivity === 'function') {
+      return app.GetBlockedActivity(limit);
+    }
+    return Promise.resolve(null);
+  },
   copyBrowserSetupURL: () => getApp().CopyBrowserSetupURL(),
   copyVerifyPrompt: (): Promise<string> => {
     const app = window.go?.main?.App;

@@ -7,8 +7,10 @@ import {
   advanceSetupPromptHandshake,
   buildAISetupPrompt,
   buildExportedRulesText,
+  buildVisibleActivityFeed,
   parseRulesImport,
   collapseActivityItems,
+  isBlockedActivityItem,
   createApprovalActionGuard,
   createSetupPromptHandshakeTracker,
   createStatusSyncGuard,
@@ -3902,5 +3904,67 @@ describe('v0.1.1 Honest Guard State, AI Setup Prompt Handshake & Shield Self-Tes
       action: 'Checked open tabs',
     });
     expect(externalAllowed.isSelfTest).toBe(false);
+  });
+
+  it('keeps specific blocked items inspectable when high-frequency Allowed chatter fills All view', () => {
+    const now = new Date().toISOString();
+    const allowedChatter = Array.from({ length: 60 }, (_, idx) => ({
+      timestamp: now,
+      badge: 'Allowed',
+      badge_kind: 'allowed',
+      action: idx % 2 === 0 ? 'Inspected page' : 'Connected to browser tabs',
+      domain: 'docs.google.com',
+    }));
+    const blockedHistory = Array.from({ length: 11 }, (_, idx) => ({
+      timestamp: now,
+      badge: 'Blocked',
+      badge_kind: 'blocked',
+      action: idx === 0 ? 'Blocked access to hidden site' : 'Blocked page script',
+      domain: idx === 0 ? 'mail.google.com' : 'docs.google.com',
+      detail: idx === 0 ? 'Protected site' : 'session_revoked',
+    }));
+
+    const allView = buildVisibleActivityFeed(allowedChatter, blockedHistory, 'all', 11);
+    expect(allView.items).toHaveLength(50);
+    expect(allView.visibleBlockedCount).toBe(0);
+    expect(allView.retainedBlockedCount).toBe(11);
+    expect(allView.hasOlderBlockedOutsideAll).toBe(true);
+
+    const blockedView = buildVisibleActivityFeed(allowedChatter, blockedHistory, 'blocked', 11);
+    expect(blockedView.items).toHaveLength(11);
+    expect(blockedView.visibleBlockedCount).toBe(11);
+    expect(blockedView.hasOlderBlockedOutsideAll).toBe(false);
+    expect(blockedView.truncatedBlockedCount).toBe(0);
+    expect(blockedView.items.every((item) => isBlockedActivityItem(item))).toBe(true);
+
+    // Fallback when GetBlockedActivity is unavailable (null) filters from allItems.
+    const fallbackBlocked = buildVisibleActivityFeed(
+      [blockedHistory[0], ...allowedChatter.slice(0, 5)],
+      null,
+      'blocked',
+      1
+    );
+    expect(fallbackBlocked.items).toHaveLength(1);
+    expect(fallbackBlocked.items[0].domain).toBe('mail.google.com');
+
+    // Truncation count is reported when total blocked count exceeds displayed blocked rows.
+    const truncated = buildVisibleActivityFeed(allowedChatter, blockedHistory, 'blocked', 250, {
+      maxBlockedItems: 10,
+    });
+    expect(truncated.items).toHaveLength(10);
+    expect(truncated.truncatedBlockedCount).toBe(240);
+
+    // Concrete deny reasons humanize cleanly on the frontend as well.
+    expect(formatActivityItem(blockedHistory[1]).detail).toBe('Tab session revoked');
+    expect(
+      formatActivityItem({
+        timestamp: now,
+        badge: 'Blocked',
+        badge_kind: 'blocked',
+        action: 'Blocked click / typing',
+        domain: 'docs.google.com',
+        detail: 'target_origin_changed',
+      }).detail
+    ).toBe('Page navigated to a different site');
   });
 });

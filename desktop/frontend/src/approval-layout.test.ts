@@ -426,6 +426,12 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
                 App: {
                   GetStatus: async () => window.__currentSnap,
                   GetRecentActivity: async (limit) => window.__activityItems.slice(0, limit || 30),
+                  GetBlockedActivity: async (limit) => {
+                    const src = Array.isArray(window.__blockedActivityItems)
+                      ? window.__blockedActivityItems
+                      : window.__activityItems.filter((it) => it && it.badge_kind === 'blocked');
+                    return src.slice(0, limit || 100);
+                  },
                   GetVersion: async () => '0.1.3',
                   SetWindowTheme: async () => {},
                   GetToolStatuses: async () => window.__toolStatuses,
@@ -3297,6 +3303,117 @@ describe('Rendered PR #29 Big-Tech Polish 460x596 3-Tab Utility (3-Tool & 5-Tool
         expect(afterSelfTestEval.result.value.guardPill).toBe('Waiting for AI');
         expect(afterSelfTestEval.result.value.horizontalOverflow).toBe(false);
         await maybeCapture(cdp, v011ShotsDir, 'activity-after-selftest-dark.png');
+
+        // Regression test (#11): 11 blocked events buried behind 60 newer Allowed events on docs.google.com
+        // must remain inspectable via both the Blocked filter and clicking the "11 blocked" pill.
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            const nowIso = new Date().toISOString();
+            window.__activityItems = Array.from({ length: 60 }, (_, idx) => ({
+              timestamp: nowIso,
+              badge: 'Allowed',
+              badge_kind: 'allowed',
+              action: idx % 2 === 0 ? 'Inspected page' : 'Connected to browser tabs',
+              domain: 'docs.google.com',
+            }));
+            window.__blockedActivityItems = Array.from({ length: 11 }, (_, idx) => ({
+              timestamp: nowIso,
+              badge: 'Blocked',
+              badge_kind: 'blocked',
+              action: idx === 0 ? 'Blocked access to hidden site' : 'Blocked page script',
+              domain: idx === 0 ? 'mail.google.com' : 'docs.google.com',
+              detail: idx === 0 ? 'Protected site' : 'Tab session revoked',
+            }));
+            window.__currentSnap = {
+              ...window.__currentSnap,
+              blocked_event_count: 11,
+              audit_count: 71,
+              snapshot_seq: ++window.__seq,
+            };
+            window.__pushStatus(window.__currentSnap);
+          })()`,
+        });
+        await waitForCondition(
+          cdp,
+          `document.getElementById('activity-summary-pill').textContent.trim() === '11 blocked' && !document.getElementById('activity-blocked-callout').hidden`
+        );
+        const buriedAllEval = await cdp.send<{ result: { value: Record<string, unknown> } }>('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(() => ({
+            summaryPillText: document.getElementById('activity-summary-pill').textContent.trim(),
+            summaryPillDisabled: Boolean(document.getElementById('activity-summary-pill').disabled),
+            filterBarHidden: document.getElementById('activity-filter-bar').hidden,
+            blockedCountBadge: document.getElementById('activity-filter-blocked-count').textContent.trim(),
+            calloutHidden: document.getElementById('activity-blocked-callout').hidden,
+            calloutText: document.getElementById('activity-blocked-callout-text').textContent.trim(),
+            horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          }))()`,
+        });
+        expect(buriedAllEval.result.value.summaryPillText).toBe('11 blocked');
+        expect(buriedAllEval.result.value.summaryPillDisabled).toBe(false);
+        expect(buriedAllEval.result.value.filterBarHidden).toBe(false);
+        expect(buriedAllEval.result.value.blockedCountBadge).toBe('11');
+        expect(buriedAllEval.result.value.calloutHidden).toBe(false);
+        expect(buriedAllEval.result.value.calloutText).toBe('11 blocked events occurred earlier');
+        expect(buriedAllEval.result.value.horizontalOverflow).toBe(false);
+
+        // Clicking the red "11 blocked" pill switches straight to the Blocked view showing all 11 specific entries.
+        await cdp.send('Runtime.evaluate', {
+          expression: `document.getElementById('activity-summary-pill').click()`,
+        });
+        await waitForCondition(
+          cdp,
+          `document.getElementById('activity-filter-blocked').getAttribute('aria-pressed') === 'true' && document.querySelectorAll('#activity-list .log-item').length === 11`
+        );
+        const blockedOnlyEval = await cdp.send<{ result: { value: Record<string, unknown> } }>('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(() => {
+            const rows = Array.from(document.querySelectorAll('#activity-list .log-item')).map((row) => ({
+              badge: row.querySelector('.pill')?.textContent?.trim() || '',
+              action: row.querySelector('.log-site')?.textContent?.trim() || '',
+              detail: row.querySelector('.log-detail')?.textContent?.trim() || '',
+              isBlockedClass: row.classList.contains('is-blocked'),
+            }));
+            return {
+              calloutHidden: document.getElementById('activity-blocked-callout').hidden,
+              pillPressed: document.getElementById('activity-summary-pill').getAttribute('aria-pressed'),
+              rowCount: rows.length,
+              firstRow: rows[0],
+              secondRow: rows[1],
+              allBlocked: rows.every((r) => r.badge === 'Blocked' && r.isBlockedClass),
+              horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          })()`,
+        });
+        expect(blockedOnlyEval.result.value.calloutHidden).toBe(true);
+        expect(blockedOnlyEval.result.value.pillPressed).toBe('true');
+        expect(blockedOnlyEval.result.value.rowCount).toBe(11);
+        expect(blockedOnlyEval.result.value.allBlocked).toBe(true);
+        expect(blockedOnlyEval.result.value.firstRow).toEqual({
+          badge: 'Blocked',
+          action: 'Blocked access to hidden site',
+          detail: 'mail.google.com·Protected site',
+          isBlockedClass: true,
+        });
+        expect(blockedOnlyEval.result.value.secondRow).toEqual({
+          badge: 'Blocked',
+          action: 'Blocked page script',
+          detail: 'docs.google.com·Tab session revoked',
+          isBlockedClass: true,
+        });
+        expect(blockedOnlyEval.result.value.horizontalOverflow).toBe(false);
+
+        // Reset filter back to All and clear synthetic blocked mock so subsequent assertions stay clean.
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            document.getElementById('activity-filter-all').click();
+            window.__blockedActivityItems = null;
+          })()`,
+        });
+        await waitForCondition(
+          cdp,
+          `document.getElementById('activity-filter-all').getAttribute('aria-pressed') === 'true'`
+        );
 
         // Back to Guard -> click Copy Setup Prompt -> verify waiting banner -> push external AI traffic -> green Protected + Live AI traffic verified!
         await cdp.send('Runtime.evaluate', {

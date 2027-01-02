@@ -170,3 +170,91 @@ func TestSanitizeHost_RejectsMalformedUserinfoAndPreservesIDN(t *testing.T) {
 		}
 	}
 }
+
+func TestTailDeniedSurvivesAllowedChatter(t *testing.T) {
+	l, err := NewLogger("", 4)
+	if err != nil {
+		t.Fatalf("NewLogger failed: %v", err)
+	}
+	defer l.Close()
+
+	l.Record(Entry{
+		ClientID: "c-1",
+		Method:   "Target.attachToTarget",
+		Host:     "mail.google.com",
+		Decision: DecisionDeny,
+		Reason:   "blocked by domain policy",
+	})
+	l.Record(Entry{
+		ClientID: "c-1",
+		Method:   "Input.dispatchMouseEvent",
+		Host:     "docs.google.com",
+		Decision: DecisionDeny,
+		Reason:   "method Input.dispatchMouseEvent blocked in read-only mode (Input.*)",
+	})
+	l.Record(Entry{
+		ClientID: "c-1",
+		Method:   "Network.getCookies",
+		Host:     "bank.example.com",
+		Decision: DecisionDeny,
+		Reason:   "unscoped credential method blocked",
+	})
+
+	// Flood with allowed chatter far exceeding the 4-entry main ring buffer.
+	for i := 0; i < 40; i++ {
+		l.Record(Entry{
+			ClientID: "c-1",
+			Method:   "DOM.getDocument",
+			Host:     "docs.google.com",
+			Decision: DecisionAllow,
+		})
+	}
+
+	if got := l.DeniedCount(); got != 3 {
+		t.Fatalf("DeniedCount = %d, want 3", got)
+	}
+	if got := l.TotalCount(); got != 43 {
+		t.Fatalf("TotalCount = %d, want 43", got)
+	}
+
+	recent := l.Tail(10)
+	if len(recent) != 4 {
+		t.Fatalf("len(Tail(10)) = %d, want 4", len(recent))
+	}
+	for i, e := range recent {
+		if e.Decision != DecisionAllow {
+			t.Fatalf("expected main ring tail[%d] to be allow after chatter, got %+v", i, e)
+		}
+	}
+
+	denied := l.TailDenied(10)
+	if len(denied) != 3 {
+		t.Fatalf("len(TailDenied(10)) = %d, want 3", len(denied))
+	}
+	wantMethods := []string{"Target.attachToTarget", "Input.dispatchMouseEvent", "Network.getCookies"}
+	for i, want := range wantMethods {
+		if denied[i].Method != want || denied[i].Decision != DecisionDeny {
+			t.Fatalf("denied[%d] = %+v, want method %q deny", i, denied[i], want)
+		}
+	}
+
+	lastTwo := l.TailDenied(2)
+	if len(lastTwo) != 2 || lastTwo[0].Method != "Input.dispatchMouseEvent" || lastTwo[1].Method != "Network.getCookies" {
+		t.Fatalf("TailDenied(2) = %+v", lastTwo)
+	}
+
+	// Recording beyond deniedRing capacity (4) rolls over oldest denied entry while keeping DeniedCount exact.
+	l.Record(Entry{ClientID: "c-1", Method: "Page.navigate", Host: "secret.example.com", Decision: DecisionDeny, Reason: "blocked by domain policy"})
+	l.Record(Entry{ClientID: "c-1", Method: "Runtime.evaluate", Host: "docs.google.com", Decision: DecisionDeny, Reason: "denied_by_user"})
+
+	if got := l.DeniedCount(); got != 5 {
+		t.Fatalf("DeniedCount after rollover = %d, want 5", got)
+	}
+	rolled := l.TailDenied(0)
+	if len(rolled) != 4 {
+		t.Fatalf("len(TailDenied(0)) after rollover = %d, want 4", len(rolled))
+	}
+	if rolled[0].Method != "Input.dispatchMouseEvent" || rolled[3].Method != "Runtime.evaluate" {
+		t.Fatalf("unexpected rollover order: %+v", rolled)
+	}
+}
