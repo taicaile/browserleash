@@ -48,7 +48,7 @@ func TestSessionTrackStateStrictBounds(t *testing.T) {
 		st.frameURL[fid] = "https://example.com/frame"
 		st.publishedFrames[fid] = true
 		st.pendingAttach[fid] = json.RawMessage(`{}`)
-		st.allowContext(int64(i), fid, "https://example.com")
+		st.allowContext(int64(i), fmt.Sprintf("UID-%d", i), fid, "https://example.com")
 		reqID := fmt.Sprintf("REQ-%d", i)
 		st.setRequestAllowed(reqID, fmt.Sprintf("https://example.com/hop/%d", i))
 		st.requestMeta[reqID] = requestOriginMeta{frameID: fid, documentURL: "https://example.com/"}
@@ -79,9 +79,10 @@ func TestSessionTrackStateStrictBounds(t *testing.T) {
 		if st.contextQueue.Len() > maxTrackedContextsPerSession ||
 			len(st.contextElem) > maxTrackedContextsPerSession ||
 			len(st.allowedContexts) > maxTrackedContextsPerSession ||
+			len(st.allowedUniqueContexts) > maxTrackedContextsPerSession ||
 			len(st.contextMeta) > maxTrackedContextsPerSession {
-			t.Fatalf("step %d exceeded context bound %d: queue=%d elem=%d allowed=%d meta=%d",
-				i, maxTrackedContextsPerSession, st.contextQueue.Len(), len(st.contextElem), len(st.allowedContexts), len(st.contextMeta))
+			t.Fatalf("step %d exceeded context bound %d: queue=%d elem=%d allowed=%d unique=%d meta=%d",
+				i, maxTrackedContextsPerSession, st.contextQueue.Len(), len(st.contextElem), len(st.allowedContexts), len(st.allowedUniqueContexts), len(st.contextMeta))
 		}
 	}
 }

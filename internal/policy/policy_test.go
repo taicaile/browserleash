@@ -1025,3 +1025,38 @@ func TestModeSafeAssist_AuditedSafetyInvariants(t *testing.T) {
 		}
 	}
 }
+
+func TestIsExtensionOrigin(t *testing.T) {
+	allowed := []string{
+		"chrome-extension://abcdefghijklmnop",
+		"CHROME-EXTENSION://abcdefghijklmnop/popup.html",
+		"moz-extension://12345678-1234-1234-1234-1234567890ab",
+		"safari-web-extension://fedcba9876543210",
+		"extension://abcdef",
+	}
+	for _, raw := range allowed {
+		if !IsExtensionOrigin(raw) {
+			t.Errorf("IsExtensionOrigin(%q) = false, want true", raw)
+		}
+	}
+
+	denied := []string{
+		"",
+		"null",
+		"://",
+		"https://example.com",
+		"https://mail.google.com",
+		"chrome://settings",
+		"chrome-untrusted://media-app",
+		"devtools://devtools/bundled/inspector.html",
+		"file:///etc/passwd",
+		"blob:chrome-extension://abcdefghijklmnop/1",
+		"view-source:chrome-extension://abcdefghijklmnop/index.html",
+		"chrome-extension://abc\ndef",
+	}
+	for _, raw := range denied {
+		if IsExtensionOrigin(raw) {
+			t.Errorf("IsExtensionOrigin(%q) = true, want false", raw)
+		}
+	}
+}

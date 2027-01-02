@@ -40,9 +40,11 @@ type mockUpstreamCDP struct {
 	frameTreeResult     any
 	resourceTreeResult  any
 	malformedFrameTree  bool
+	beforeResponse      func(conn *websocket.Conn, req proxy.Message, params map[string]any)
 	nextSession         int
 	nextContext         int
 	nextTarget          int
+	nextIsolatedWorld   int
 }
 
 type recordedCall struct {
@@ -203,8 +205,16 @@ func (m *mockUpstreamCDP) serveConn(conn *websocket.Conn) {
 			} else if m.resourceTreeResult != nil {
 				result = m.resourceTreeResult
 			}
+		case "Page.createIsolatedWorld":
+			m.nextIsolatedWorld++
+			result = map[string]any{"executionContextId": 100 + m.nextIsolatedWorld}
 		}
+		hook := m.beforeResponse
 		m.mu.Unlock()
+
+		if hook != nil {
+			hook(conn, req, paramsMap)
+		}
 
 		var respBytes []byte
 		if rpcErr != nil {
